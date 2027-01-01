@@ -644,7 +644,7 @@ export class Kitchen {
     this.events.push({
       type: 'swing',
       on,
-      food: food?.id ?? (on === 'food' ? main!.food.id : null),
+      food: food?.id ?? (hit.on === 'food' ? hit.piece.food.id : null),
       cuts: !!plane,
       dodged: touched && !caught,
       enters: swing.enter.map((h) => h - start),
