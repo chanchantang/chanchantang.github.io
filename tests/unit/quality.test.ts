@@ -68,6 +68,28 @@ describe('keeping up', () => {
     expect(g.sharp).toBe(1);
     expect(g.effort).toBe(1);
   });
+  it('never blurs the picture for a busy processor, which it would not help', () => {
+    const g = new Governor(phone);
+    play(g, { cpu: () => 0.035 }, 120);
+    expect(`${g.sharp}/${g.effort}`).toBe('1/2');
+  });
+  it('draws shadows as often as at the start again once there is fresh food, but keeps what the graphics card asked for', () => {
+    const busy = new Governor(phone);
+    play(busy, { cpu: () => 0.035 }, 20);
+    expect(busy.fresh()).toBe('changed');
+    expect(`${busy.sharp}/${busy.effort}`).toBe('1/0');
+    const weak = new Governor(phone);
+    play(weak, { gpu: (l) => (l.sharp < 2 ? 0.03 : 0.01) }, 20);
+    expect(weak.fresh()).toBe('fine');
+    expect(`${weak.sharp}/${weak.effort}`).toBe('2/0');
+  });
+  it('gets all of its beauty back after something else kept the device busy for a while', () => {
+    const g = new Governor({ sharp: 0, effort: 0 });
+    play(g, { gpu: () => 0.15 }, 3);
+    expect(`${g.sharp}/${g.effort}`).toBe('3/2');
+    play(g, {}, 90);
+    expect(`${g.sharp}/${g.effort}`).toBe('0/0');
+  });
   it('does not blame the device for a screen that refreshes 30 times a second', () => {
     const g = new Governor(phone),
       r = play(g, { beat: 1 / 30 }, 60);
@@ -85,7 +107,7 @@ describe('keeping up', () => {
     const g = new Governor(phone);
     play(g, {}, 10);
     const r = play(g, { cpu: () => 0.06, idle: 0.5 }, 60); // even without drawing, physics alone misses every other refresh
-    expect(`${g.sharp}/${g.effort}`).toBe('3/2');
+    expect(`${g.sharp}/${g.effort}`).toBe('1/2');
     expect(r.levels.slice(1)).not.toContain('1/0');
   });
   it('is not impressed by a short hitch', () => {
@@ -103,11 +125,28 @@ describe('keeping up', () => {
     const r = play(g, { gpu: (l) => (l.sharp < 2 ? 0.03 : 0.01) }, 120);
     expect(r.levels).toEqual(['1/0', '2/0']); // no to and fro
   });
-  it('asks for fewer pieces only when it crawls at the plainest level', () => {
+  it('does not go to and fro on a phone that gets hot and cools down again', () => {
     const g = new Governor(phone),
-      r = play(g, { cpu: () => 0.12, idle: 1 }, 6);
-    expect(r.said).toEqual(['changed', 'tidy']);
-    expect(`${g.sharp}/${g.effort}`).toBe('3/2');
+      seen: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      seen.push(...play(g, { gpu: () => 0.03 }, 4).levels.slice(1));
+      seen.push(...play(g, {}, 40).levels.slice(1));
+    }
+    expect(seen.length).toBeLessThan(8);
+  });
+  it('asks for fewer pieces when it crawls and nothing else would help', () => {
+    const busy = new Governor(phone),
+      weak = new Governor(phone);
+    expect(play(busy, { cpu: () => 0.12, idle: 1 }, 6).said).toEqual(['changed', 'tidy']);
+    expect(`${busy.sharp}/${busy.effort}`).toBe('1/2');
+    expect(play(weak, { gpu: () => 0.12 }, 6).said).toEqual(['changed', 'tidy']);
+    expect(`${weak.sharp}/${weak.effort}`).toBe('3/2');
+  });
+  it('tries the plainest picture once before the kitchen gives up', () => {
+    const g = new Governor(phone);
+    play(g, { cpu: () => 0.12, idle: 1 }, 6);
+    expect(g.plainest()).toBe('changed');
+    expect(g.plainest()).toBe('fine');
   });
 });
 describe('making room', () => {

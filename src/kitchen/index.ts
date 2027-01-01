@@ -626,6 +626,7 @@ export class KitchenApp {
   }
   reset(): void {
     this.wake();
+    this.governor.fresh();
     this.sim.reset();
     this.sim.opened.clear();
     this.stage.marks.clear();
@@ -748,24 +749,30 @@ export class KitchenApp {
       was = this.sharp;
     if (this.options.patient && since > 0.09) return true;
     switch (this.silent ? g.hear(since, this.work) : g.judge(since, this.work, 1 / (calm ? REST : 60), !calm)) {
-      case 'changed': {
-        if (this.sharp === was) break;
-        this.changes.all();
-        const s = this.sun!.shadow;
-        s.mapSize.set(this.sharp.shadow, this.sharp.shadow);
-        s.map?.dispose();
-        s.map = null;
-        this.resize();
+      case 'changed':
+        if (this.sharp !== was) this.refocus();
         break;
-      }
       case 'tidy':
         // everything else was tried: fewer crumbs are better than no kitchen, and the plain menu is better than one that stands still
         if (this.sim.tidy()) break;
+        if (g.plainest() === 'changed') {
+          this.refocus();
+          break;
+        }
         this.events.failed('this device is too slow for it');
         this.destroy();
         return false;
     }
     return true;
+  }
+  /** The picture and the sun's shadows get the sharpness that the governor wants. */
+  private refocus(): void {
+    this.changes.all();
+    const s = this.sun!.shadow;
+    s.mapSize.set(this.sharp.shadow, this.sharp.shadow);
+    s.map?.dispose();
+    s.map = null;
+    this.resize();
   }
   private advance(dt: number): void {
     this.carry();

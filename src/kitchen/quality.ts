@@ -38,7 +38,7 @@ export function levelFor({ touch, memory = 8, cores = 8, widest }: Device): Leve
   return { sharp: poor ? 2 : touch ? 1 : 0, effort: modest ? 1 : 0 };
 }
 
-/** What to do after a frame. `tidy`: it still crawls at the plainest level, and only fewer pieces can help. */
+/** What to do after a frame. `tidy`: it crawls although everything that could help was done, and only fewer pieces are left to try. */
 export type Verdict = 'fine' | 'changed' | 'tidy';
 /** Seconds. A frame this late is a standstill, not a slow frame. */
 const CRAWL = 0.09,
@@ -51,7 +51,7 @@ const CRAWL = 0.09,
   WATCH = 2,
   /** frames after a change or at the start that are not counted: they carry the cost of the change */
   GRACE = 40,
-  /** so many smooth spells of play in a row, and the last step down is taken back, once */
+  /** so many smooth spells of play, and one step down is taken back */
   CALMER = 5;
 
 /** Watches how long frames take and sets the level. It knows nothing of screens or graphics, so the tests can play any device to it. */
@@ -63,8 +63,11 @@ export class Governor {
   private skip = GRACE;
   private sum = { time: 0, gaps: 0, wanted: 0, work: 0, active: 0 };
   private crawling = 0;
+  private toiling = 0;
   private smooth = 0;
-  private retried = false;
+  /** it went up again once. If it then has to go down, it stays there, or the picture would go to and fro. */
+  private climbed = false;
+  private settled = false;
   private heard: number[] | null = [];
   constructor(private start: Level) {
     this.sharp = start.sharp;
@@ -76,12 +79,14 @@ export class Governor {
    * `wanted` is the gap that was asked for: longer while nothing but the fish moves.
    */
   judge(gap: number, work: number, wanted: number, active: boolean): Verdict {
-    this.crawling = gap > CRAWL ? this.crawling + Math.min(gap, 0.5) : 0;
+    const slow = gap > CRAWL;
+    this.crawling = slow ? this.crawling + Math.min(gap, 0.5) : 0;
+    this.toiling = slow ? this.toiling + Math.min(work, 0.5) : 0;
     if (this.crawling >= 2) {
-      this.crawling = 0;
-      if (this.sharp < SHARP.length - 1 || this.effort < EFFORT.length - 1)
-        return this.set(SHARP.length - 1, EFFORT.length - 1);
-      return 'tidy';
+      const busy = this.toiling > this.crawling / 2;
+      this.crawling = this.toiling = 0;
+      this.settled = this.climbed;
+      return this.set(busy ? this.sharp : SHARP.length - 1, EFFORT.length - 1) === 'changed' ? 'changed' : 'tidy';
     }
     if (this.skip > 0) {
       this.skip--;
@@ -102,26 +107,35 @@ export class Governor {
     this.sum = { time: 0, gaps: 0, wanted: 0, work: 0, active: 0 };
     if (late > LATE) {
       this.smooth = 0;
+      this.settled = this.climbed;
       // perhaps the screen is the slow one, such as a phone's that saves its battery: listen again when it is quiet
       if (!this.heard) this.heard = [];
       return this.lower(busy);
     }
-    if (late < SMOOTH && played && ++this.smooth >= CALMER && !this.retried) return this.raise();
+    if (late < SMOOTH && played && ++this.smooth >= CALMER && !this.settled) return this.raise();
     return 'fine';
   }
   private lower(busy: number): Verdict {
-    const sharper = this.sharp < SHARP.length - 1,
-      harder = this.effort < EFFORT.length - 1;
-    if (harder && (busy > BUSY || !sharper)) return this.set(this.sharp, this.effort + 1);
-    return sharper ? this.set(this.sharp + 1, this.effort) : 'fine';
+    // a less sharp picture is no less work for the processor: it would be ugly for nothing
+    if (busy <= BUSY && this.sharp < SHARP.length - 1) return this.set(this.sharp + 1, this.effort);
+    return this.set(this.sharp, Math.min(this.effort + 1, EFFORT.length - 1));
   }
   private raise(): Verdict {
     this.smooth = 0;
-    if (this.sharp === this.start.sharp && this.effort === this.start.effort) return 'fine';
-    this.retried = true;
-    return this.sharp > this.start.sharp
-      ? this.set(this.sharp - 1, this.effort)
-      : this.set(this.sharp, this.effort - 1);
+    const v = this.set(Math.max(this.sharp - 1, this.start.sharp), Math.max(this.effort - 1, this.start.effort));
+    this.climbed ||= v === 'changed';
+    return v;
+  }
+  /** There is new food on the board. What the many pieces had cost is over, but the graphics card is the same as before. */
+  fresh(): Verdict {
+    this.smooth = this.crawling = this.toiling = 0;
+    this.skip = GRACE;
+    this.sum = { time: 0, gaps: 0, wanted: 0, work: 0, active: 0 };
+    return this.set(this.sharp, this.start.effort);
+  }
+  /** The last thing to try before giving up. */
+  plainest(): Verdict {
+    return this.set(SHARP.length - 1, EFFORT.length - 1);
   }
   private set(sharp: number, effort: number): Verdict {
     if (sharp === this.sharp && effort === this.effort) return 'fine';
