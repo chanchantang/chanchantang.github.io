@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { pause } from './pause';
 import { KitchenAudio } from './audio/audio';
 import { Clock } from './clock';
 import { before, overCrack, sideOf, type Half } from './board';
@@ -175,28 +176,36 @@ export class KitchenApp {
         if (!a.ok) throw new Error(`could not load ${u}`);
         return (await a.json()) as T;
       };
-      const [index, bin, look, window_, textures] = await Promise.all([
+      const [index, bin, look, window_, textures, , , shine] = await Promise.all([
         json<Parameters<typeof readModels>[0]>(`${base}food.json`),
         unpack(`${base}food.pack`),
         loadLook(`${base}look.pack`),
         new THREE.TextureLoader().loadAsync(`${base}window-light.webp`),
-        loadTextures(base),
+        loadTextures(base, this.upload),
         this.plate(this.layout),
         Physics.load(),
+        this.reflections(),
       ]);
-      if (this.dead) return;
+      if (this.dead || !shine) return;
       window_.colorSpace = THREE.NoColorSpace;
       shared.uLook.value = look;
       shared.uWindow.value = window_;
+      // all of this takes a while on a phone, so the page gets a chance to answer in between
+      await pause();
       this.models = readModels(index, bin);
-      this.materials = new Materials(textures, makeShine(r));
-      this.scene.environment = makeSurroundings(r);
+      await pause();
+      if (this.isDead()) return;
+      this.materials = new Materials(textures, shine);
       this.scene.environmentRotation.set(0, 0, 0);
       this.scene.matrixWorldAutoUpdate = false; // `draw` does it once for all passes
       this.camera.layers.enable(SCENERY);
       this.knife = new KnifeView(this.models, this.materials);
       this.sim = new Kitchen(this.models, this.layout, this.options.seed ?? (Math.random() * 1e9) | 0);
+      await pause();
+      if (this.isDead()) return;
       await this.build(this.layout);
+      await pause();
+      if (this.isDead()) return;
       this.sim.still = this.options.reducedMotion;
       this.arriveFrom = this.options.skipArrival || this.options.reducedMotion ? -99 : 0;
       // Compile every material in the background. This must come before the first `resize()`: that draws, and drawing
@@ -266,9 +275,27 @@ export class KitchenApp {
       this.destroy();
     }
   }
+  /** Hands a picture to the graphics card as soon as it is there, one at a time, instead of all of them with the first drawing. */
+  private upload = (t: THREE.Texture): void => {
+    if (!this.dead) this.renderer.initTexture(t);
+  };
+  /** What the blade mirrors, and the light from all around. Neither needs a download, so there is time for it while those are under way. */
+  private async reflections(): Promise<THREE.Texture | null> {
+    await pause();
+    if (this.dead) return null;
+    const shine = makeShine(this.renderer);
+    await pause();
+    if (!this.dead) this.scene.environment = makeSurroundings(this.renderer);
+    return shine;
+  }
+  /** After waiting, when the kitchen may have been closed in the meantime. */
+  private isDead(): boolean {
+    return this.dead;
+  }
   private plate(l: LayoutId): Promise<[THREE.Texture, THREE.Texture]> {
-    const small =
-        Math.max(((this.size.w * Math.min(devicePixelRatio, 2)) / this.size.unitsW) * FRAME[l].plate[0], 0) < 2300,
+    // the size on screen once this layout is shown, which may not be the one shown now
+    const [, tall] = this.frameOf(l),
+      small = ((this.size.h * Math.min(devicePixelRatio, 2)) / tall) * FRAME[l].plate[0] < 2300,
       key = l + (small ? '-small' : '');
     let p = this.plates.get(key);
     if (!p) {
@@ -279,6 +306,7 @@ export class KitchenApp {
         t.colorSpace = THREE.SRGBColorSpace;
         t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping;
         t.anisotropy = 4;
+        this.upload(t);
         return t;
       };
       p = Promise.all([get('sun'), get('shade')]);
@@ -301,13 +329,9 @@ export class KitchenApp {
         this.drops.group,
         this.food.group,
       );
-      old.dispose();
-      this.labels.dispose();
-      this.tally.dispose();
-      this.props.dispose();
-      this.drops.dispose();
       this.food.clear();
     }
+    const past = old ? [old, this.labels, this.tally, this.props, this.drops] : [];
     if (this.sun) {
       this.scene.remove(this.sun, this.sun.target);
       this.sun.shadow.map?.dispose();
@@ -347,6 +371,12 @@ export class KitchenApp {
     this.halves = [];
     this.stage.worn(this.sim.spots);
     this.tear('before');
+    if (past.length) {
+      // what both layouts draw with is only kept if the new one asks for it before the old one is gone
+      this.renderer.compile(this.scene, this.camera);
+      this.stage.updateContact(this.scene);
+      for (const p of past) p.dispose();
+    }
   }
 
   // ---------------------------------------------------------------- fitting the window
@@ -381,11 +411,10 @@ export class KitchenApp {
           this.switching = false;
         });
     }
-    const [nw, nh] = FRAME[this.layout].need,
-      aspect = w / h,
-      tall = Math.max(nh, nw / aspect);
+    const [wide, tall] = this.frameOf(this.layout),
+      aspect = w / h;
     this.size.unitsH = tall;
-    this.size.unitsW = tall * aspect;
+    this.size.unitsW = wide;
     this.camera.fov = (2 * Math.atan(tall / 2 / CAMERA_Z) * 180) / Math.PI;
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
@@ -404,6 +433,13 @@ export class KitchenApp {
     this.renderer.setSize(w, h, false);
     this.wake(); // a canvas that changes its size is empty until it is drawn on
     if (!this.running) this.draw(0);
+  }
+  /** How much of the kitchen a layout shows on this screen, in board units. */
+  private frameOf(l: LayoutId): [number, number] {
+    const [nw, nh] = FRAME[l].need,
+      aspect = this.size.w / this.size.h,
+      tall = Math.max(nh, nw / aspect);
+    return [tall * aspect, tall];
   }
   /** Screen position to a point at board height. */
   private toBoard(x: number, y: number): [number, number] {

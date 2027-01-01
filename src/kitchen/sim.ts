@@ -27,6 +27,7 @@ import { add, axisAngle, conj, cross, dot, mul, qmul, rotate, smooth, sub, RAD, 
 import type { Models } from './models';
 import { Physics } from './physics/world';
 import { Random } from './random';
+import SETTLED from './settled.json';
 import { Heat, arrival, type Thump } from './thump/heat';
 
 export type Hit =
@@ -55,6 +56,8 @@ interface Chop extends Strokes {
   dodged: boolean;
   caught: boolean;
 }
+/** For every layout the pieces of whole food: place and turn. */
+type Settled = Record<LayoutId, number[][]>;
 interface Request {
   hit: Hit;
   lead: number;
@@ -105,6 +108,8 @@ export class Kitchen {
     private models: Models,
     public layout: LayoutId,
     seed: number,
+    /** where whole food lies once it has settled, or null to find out */
+    private settled: Settled | null = SETTLED,
   ) {
     this.rng = new Random(seed);
     this.physics = new Physics(layout);
@@ -131,7 +136,18 @@ export class Kitchen {
   }
   /** Lets everything find its balance before anyone sees it, so nothing shifts when the first knock wakes it. */
   private settleFood(): void {
-    for (let i = 0; i < 90; i++) this.physics.step();
+    const known = this.settled?.[this.layout],
+      list = [...this.pieces.values()];
+    if (known?.length === list.length) {
+      list.forEach((p, i) => {
+        const [x, y, z, a, b, c, d] = known[i]!;
+        p.p = p.p0 = [x!, y!, z!];
+        p.q = p.q0 = [a!, b!, c!, d!];
+      });
+      this.physics.lay(list);
+      return;
+    }
+    for (let i = 0; i < 600; i++) this.physics.step(); // long enough for even the eggplant to stop rolling
     for (const p of this.pieces.values()) {
       const r = this.physics.read(p.body);
       p.p = p.p0 = r.p;

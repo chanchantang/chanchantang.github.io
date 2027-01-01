@@ -221,9 +221,13 @@ const scenarios = {
         new PerformanceObserver((l) => {
           for (const e of l.getEntries()) if (!e.hadRecentInput) p.shift += e.value;
         }).observe({ type: 'layout-shift', buffered: true });
-        new PerformanceObserver((l) => {
-          for (const e of l.getEntries()) p.long.push(Math.round(e.duration));
-        }).observe({ type: 'longtask', buffered: true });
+        // a heartbeat, because the browser's own list of long tasks leaves some out, among them the longest one
+        let last = performance.now();
+        setInterval(() => {
+          const now = performance.now();
+          if (now - last > 50) p.long.push(Math.round(now - last));
+          last = now;
+        }, 4);
         new MutationObserver(() => {
           if (document.body?.dataset.kitchen === 'ready') p.ready ??= Math.round(performance.now());
         }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-kitchen'] });
@@ -248,7 +252,7 @@ const scenarios = {
           runs.push({
             'LCP ms': s.lcp,
             'ready ms': s.ready,
-            'longest task ms': Math.max(0, ...s.long),
+            'longest freeze ms': Math.max(0, ...s.long),
             'blocking ms': s.long.reduce((a, d) => a + Math.max(0, d - 50), 0),
             shift: +s.shift.toFixed(3),
             'KB before ready': Math.round(early / 1024),

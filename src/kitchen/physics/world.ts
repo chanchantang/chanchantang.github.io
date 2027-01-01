@@ -12,6 +12,7 @@ import {
   type PropPlace,
 } from '../config';
 import { qmul, turnTo, type Quat, type Vec3 } from '../math';
+import { pause } from '../pause';
 
 export interface BodyOptions {
   density: number;
@@ -64,6 +65,18 @@ export class Physics {
   private damping = new Map<number, Damping>();
   static async load(): Promise<void> {
     await RAPIER.init();
+    await pause();
+    // A browser only prepares the engine's code when it is first used, which takes longer than the step itself. So two boxes
+    // meet on a floor now, while the pictures are still on their way, and not when everything waits for the kitchen.
+    const w = new RAPIER.World({ x: 0, y: 0, z: -GRAVITY });
+    w.createCollider(RAPIER.ColliderDesc.cuboid(5, 5, 1).setTranslation(0, 0, -1));
+    for (const [x, shape] of [
+      [0, RAPIER.ColliderDesc.cuboid(0.5, 0.5, 0.5)],
+      [0.8, RAPIER.ColliderDesc.convexHull(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]))],
+    ] as const)
+      if (shape) w.createCollider(shape, w.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x, 0, 0.45)));
+    for (let i = 0; i < 3; i++) w.step();
+    w.free();
   }
 
   constructor(layout: LayoutId) {
@@ -294,6 +307,25 @@ export class Physics {
   sleep(id: number): void {
     this.body(id).sleep();
   }
+  /** Puts bodies down where they are known to come to rest, and holds them there as if they had just done so. */
+  lay(list: { body: number; p: Vec3; q: Quat }[]): void {
+    for (const { body, p, q } of list) {
+      const b = this.body(body),
+        own = this.damping.get(body)!;
+      own.at = [...p, ...q];
+      own.since = SETTLED;
+      own.held = true;
+      this.damp(b, own, 4);
+      b.setBodyType(RAPIER.RigidBodyType.Fixed, false);
+    }
+    // the engine only finds things after a step, and that step still shifts what has just been fixed by a hair
+    this.step();
+    for (const { body, p, q } of list) {
+      const b = this.body(body);
+      b.setTranslation({ x: p[0], y: p[1], z: p[2] }, false);
+      b.setRotation({ x: q[0], y: q[1], z: q[2], w: q[3] }, false);
+    }
+  }
   /** Moves one shape of a body, for the bending fish. */
   moveShape(id: number, i: number, p: Vec3, q: Quat): void {
     this.letGo(id);
@@ -483,6 +515,8 @@ function lowest(c: Float32Array, q: RAPIER.Rotation): number {
 }
 /** How often a body is checked for getting anywhere, in seconds. */
 const LOOK = 0.12,
+  /** and how long ago food that was laid down counts as having been knocked */
+  SETTLED = 0.75,
   NONE = { x: 0, y: 0, z: 0 };
 const reach = (s: Float32Array | Disc): number => {
   if (!(s instanceof Float32Array)) return Math.hypot(...s.middle) + Math.hypot(s.radius, s.half);
