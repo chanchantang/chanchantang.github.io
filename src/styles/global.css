@@ -264,29 +264,70 @@ h2:focus {
     font-size: clamp(20px, calc(var(--k) * 0.135), 32px);
   }
 }
-/* only a slow visit sees this: it waits, and leaves as soon as the kitchen is ready or has failed */
+/* Lies on the empty board, under the canvas, so that the kitchen fades in over it. Everything moves by transforms alone: those go on while the
+   page is busy getting the kitchen ready. */
 .loading {
   position: absolute;
-  z-index: 1;
   left: 50%;
-  bottom: max(18px, 3vh);
-  padding: 0.5em 1.2em;
-  border-radius: 999px;
+  top: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 0.7em;
+  padding: 1.2em 1.65em 1.3em;
+  border-radius: 1.3em;
   background: var(--enamel);
-  box-shadow: 0 2px 7px rgb(6 26 30 / 0.35);
-  font-size: 16px;
+  box-shadow: 0 6px 18px rgb(6 26 30 / 0.3);
+  font-size: clamp(16px, calc(var(--u) * 20), 34px);
   font-weight: 700;
+  line-height: 1.2;
   white-space: nowrap;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   visibility: hidden;
-  animation: appear 0s 1.8s forwards;
+  opacity: 0;
+  /* a very quick visit never sees it */
+  animation: appear 0.25s 0.3s forwards;
 }
 @keyframes appear {
   to {
     visibility: visible;
+    opacity: 1;
   }
 }
-[data-kitchen] .loading,
+.loading svg {
+  width: 6.2em;
+  overflow: visible;
+  transform-origin: 4% 74%;
+  animation: chop 0.7s infinite;
+}
+@keyframes chop {
+  0%,
+  100% {
+    transform: rotate(-16deg);
+    animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5);
+  }
+  40%,
+  52% {
+    transform: none;
+    animation-timing-function: ease-out;
+  }
+}
+.loading-bar {
+  width: 11em;
+  height: 0.5em;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--slot);
+}
+.loading-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--cobalt);
+  transform: translateX(calc((var(--done, 0.04) - 1) * 100%));
+  transition: transform 0.5s ease-out;
+}
+[data-kitchen='failed'] .loading,
+[data-kitchen='waiting'] .loading,
 html:not(.js) .loading {
   display: none;
 }
@@ -1400,6 +1441,9 @@ aside a {
   .coins img,
   .coins button {
     transition: none;
+  }
+  .loading svg {
+    animation: none;
   }
 }
 /* high-contrast mode drops backgrounds, so buttons need an edge */

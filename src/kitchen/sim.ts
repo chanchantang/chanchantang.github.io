@@ -16,7 +16,7 @@ import {
 } from './cut/pieces';
 import { girthOf } from './cut/face';
 import { outline } from './cut/slice';
-import { massOf, rayHit, spanOf, translate, type Solid } from './cut/solid';
+import { massOf, mayHit, rayHit, spanOf, translate, type Solid } from './cut/solid';
 import type { SimEvent } from './events';
 import { Fish } from './fish/fish';
 import { INGREDIENTS } from './ingredients/registry';
@@ -27,6 +27,7 @@ import { add, axisAngle, conj, cross, dot, mul, qmul, rotate, smooth, sub, RAD, 
 import type { Models } from './models';
 import { Physics } from './physics/world';
 import { Random } from './random';
+import SETTLED from './settled.json';
 import { Heat, arrival, type Thump } from './thump/heat';
 
 export type Hit =
@@ -55,6 +56,8 @@ interface Chop extends Strokes {
   dodged: boolean;
   caught: boolean;
 }
+/** For every layout the pieces of whole food: place and turn. */
+type Settled = Record<LayoutId, number[][]>;
 interface Request {
   hit: Hit;
   lead: number;
@@ -105,6 +108,8 @@ export class Kitchen {
     private models: Models,
     public layout: LayoutId,
     seed: number,
+    /** where whole food lies once it has settled, or null to find out */
+    private settled: Settled | null = SETTLED,
   ) {
     this.rng = new Random(seed);
     this.physics = new Physics(layout);
@@ -131,7 +136,18 @@ export class Kitchen {
   }
   /** Lets everything find its balance before anyone sees it, so nothing shifts when the first knock wakes it. */
   private settleFood(): void {
-    for (let i = 0; i < 90; i++) this.physics.step();
+    const known = this.settled?.[this.layout],
+      list = [...this.pieces.values()];
+    if (known?.length === list.length) {
+      list.forEach((p, i) => {
+        const [x, y, z, a, b, c, d] = known[i]!;
+        p.p = p.p0 = [x!, y!, z!];
+        p.q = p.q0 = [a!, b!, c!, d!];
+      });
+      this.physics.lay(list);
+      return;
+    }
+    for (let i = 0; i < 600; i++) this.physics.step(); // long enough for even the eggplant to stop rolling
     for (const p of this.pieces.values()) {
       const r = this.physics.read(p.body);
       p.p = p.p0 = r.p;
@@ -223,6 +239,7 @@ export class Kitchen {
     this.swept.clear();
     this.pins.clear();
     this.wear = new Wearing(this.layout);
+    this.room = 1;
     if (this.broken) {
       this.broken = null;
       this.physics.mend();
@@ -307,6 +324,7 @@ export class Kitchen {
         lo = rotate(inv, sub(o, p.p)),
         ld = rotate(inv, d);
       for (const s of p.solids) {
+        if (!mayHit(s, lo, ld)) continue;
         const t = rayHit(s, lo, ld);
         if (t < best) {
           best = t;
@@ -319,13 +337,14 @@ export class Kitchen {
         inv = conj(f.q),
         lo = rotate(inv, sub(o, f.p)),
         ld = rotate(inv, d);
-      f.skin.update(f.pose);
-      for (const s of f.skin.solids) {
-        const t = rayHit(s, lo, ld);
-        if (t < best) {
-          best = t;
-          const at = add(o, mul(d, t));
-          hit = { on: 'fish', at };
+      if (f.skin.near(f.pose, lo, ld)) {
+        f.skin.update(f.pose);
+        for (const s of f.skin.solids) {
+          const t = rayHit(s, lo, ld);
+          if (t < best) {
+            best = t;
+            hit = { on: 'fish', at: add(o, mul(d, t)) };
+          }
         }
       }
     }
@@ -642,7 +661,7 @@ export class Kitchen {
     this.events.push({
       type: 'swing',
       on,
-      food: food?.id ?? (on === 'food' ? main!.food.id : null),
+      food: food?.id ?? (hit.on === 'food' ? hit.piece.food.id : null),
       cuts: !!plane,
       dodged: touched && !caught,
       enters: swing.enter.map((h) => h - start),
@@ -999,7 +1018,7 @@ export class Kitchen {
   /** Keeps the number of loose pieces bearable: the smallest crumb makes room, so there is always something left to cut. */
   private sweep(f: IngredientProfile): void {
     const list = this.piecesOf(f.id),
-      extra = Math.max(0, list.length - f.cut.maxPieces),
+      extra = Math.max(0, list.length - Math.ceil(f.cut.maxPieces * this.room)),
       film = list.filter(
         (p) =>
           p.born > this.time - STEP / 2 && p.solids.reduce((v, q) => v + massOf(q).volume, 0) < FILM * p.radius ** 2,
@@ -1012,15 +1031,41 @@ export class Kitchen {
         .filter((q) => q.born < this.time - 0.05 && !this.pins.has(q.id))
         .sort((a, b) => a.radius - b.radius)
         .slice(0, Math.max(0, extra - worn.length)),
-    ])) {
-      this.physics.remove(p.body);
-      this.pieces.delete(p.id);
-      p.gone = this.time;
-      p.p0 = p.p;
-      p.q0 = p.q;
-      this.pins.delete(p.id);
-      this.swept.set(p.id, p);
+    ]))
+      this.brushOff(p);
+  }
+  private brushOff(p: Piece): void {
+    this.physics.remove(p.body);
+    this.pieces.delete(p.id);
+    p.gone = this.time;
+    p.p0 = p.p;
+    p.q0 = p.q;
+    this.pins.delete(p.id);
+    this.swept.set(p.id, p);
+  }
+  /** the share of the usual number of pieces that this device can bear */
+  private room = 1;
+  /** For a device that cannot keep up: brushes away the smallest crumbs and allows fewer until there is fresh food. Returns false when there is nothing left to brush away. */
+  tidy(): boolean {
+    let gone = false,
+      share = this.room;
+    while (!gone && share > 1 / 8) {
+      share /= 2;
+      for (const f of INGREDIENTS)
+        for (const p of this.piecesOf(f.id)
+          .sort((a, b) => b.radius - a.radius)
+          .slice(Math.ceil(f.cut.maxPieces * share))) {
+          const inUse =
+            this.pins.has(p.id) ||
+            this.carried?.list.some((c) => c.piece === p) ||
+            (this.chop?.hit.on === 'food' && this.chop.hit.piece === p);
+          if (inUse) continue;
+          this.brushOff(p);
+          gone = true;
+        }
     }
+    if (gone) this.room = share; // otherwise it was not the pieces that made it slow
+    return gone;
   }
   /** After the last stroke the hand lets go, and what it held settles back a little. */
   private release(c: Chop, n: Vec3): void {

@@ -293,6 +293,125 @@ test('the plate behind a window is there before the first window opens', async (
   await expect(tray(page, 'projects')).toBeVisible();
   expect(got.slice(before).filter((u) => u.startsWith('/kitchen/'))).toEqual([]); // nothing is still on its way when it opens
 });
+test('the pictures on the trays load after the kitchen, and with the plain menu too', async ({ page }) => {
+  const loaded = (): Promise<boolean> =>
+    page.locator('.tray .garnish').evaluateAll((all) => all.every((i) => (i as HTMLImageElement).naturalWidth > 0));
+  await enter(page);
+  await expect.poll(loaded).toBe(true);
+  const [kitchen, trays] = await page.evaluate(() => {
+    const all = performance.getEntriesByType('resource') as PerformanceResourceTiming[],
+      of = (what: RegExp): PerformanceResourceTiming[] => all.filter((r) => what.test(r.name));
+    return [
+      Math.max(...of(/\.pack$/).map((r) => r.responseEnd)),
+      Math.min(...of(/garnish/).map((r) => r.startTime)),
+    ] as const;
+  });
+  expect(trays).toBeGreaterThan(kitchen);
+  await page.goto('/?no-kitchen');
+  await expect.poll(loaded).toBe(true);
+});
+test('a kitchen that gives up hands its graphics memory back', async ({ page }) => {
+  await enter(page);
+  const said: string[] = [];
+  page.on('pageerror', (e) => said.push(e.message));
+  await page.evaluate(() => {
+    window.kitchen.destroy();
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        document.querySelector<HTMLCanvasElement>('.kitchen canvas')!.getContext('webgl2')!.isContextLost(),
+      ),
+    )
+    .toBe(true);
+  await page.waitForTimeout(300);
+  expect(said).toEqual([]);
+});
+test('a kitchen that crawls sheds crumbs before it gives up, and only then shows the plain menu', async ({ page }) => {
+  await enter(page);
+  await page.evaluate(() => {
+    const k = window.kitchen as unknown as {
+      options: { patient: boolean };
+      draw: (dt: number, whole?: boolean) => void;
+      sim: { tidy: () => boolean };
+    };
+    // as on a hopeless device: every frame takes a tenth of a second
+    const draw = k.draw.bind(k),
+      tidy = k.sim.tidy.bind(k.sim);
+    k.draw = (...a) => {
+      draw(...a);
+      for (const until = performance.now() + 105; performance.now() < until;);
+    };
+    k.sim.tidy = () => {
+      document.body.dataset.tidied = document.body.dataset.kitchen;
+      return tidy();
+    };
+    k.options.patient = false;
+  });
+  await expect(page.locator('body')).toHaveAttribute('data-kitchen', 'failed', { timeout: 15_000 });
+  expect(await page.evaluate(() => document.body.dataset.tidied)).toBe('ready');
+  await expect(page.locator('.menu').getByRole('link', { name: 'About me' })).toBeVisible();
+});
+test('no drawing goes without shadows when the sharpness changes, however seldom they are drawn', async ({ page }) => {
+  await enter(page);
+  const there = await page.evaluate(() => {
+    const k = window.kitchen as unknown as {
+      pause: () => void;
+      draw: (dt: number, whole?: boolean) => void;
+      refocus: () => void;
+      governor: { effort: number };
+      running: boolean;
+      drawn: number;
+      sun: { shadow: { map: unknown } };
+    };
+    k.pause();
+    k.governor.effort = 2;
+    return [10, 11].map((drawn) => {
+      k.running = true; // as in play, where the next frame does the drawing
+      k.refocus();
+      k.running = false;
+      k.drawn = drawn;
+      k.draw(0, false);
+      return !!k.sun.shadow.map;
+    });
+  });
+  expect(there).toEqual([true, true]);
+});
+test('rests while nothing moves, wakes at once for the mouse, and stands still for those who want no motion', async ({
+  page,
+}) => {
+  await enter(page);
+  const drawings = (ms: number): Promise<number> =>
+    page.evaluate(async (ms) => {
+      const k = window.kitchen,
+        from = k.report().drawn,
+        t = performance.now();
+      await new Promise((r) => setTimeout(r, ms));
+      return ((k.report().drawn - from) * 1000) / (performance.now() - t);
+    }, ms);
+  const settle = (): Promise<void> => page.waitForTimeout(4000); // the food has landed and the screen's own pace is known
+  await settle();
+  // the tail flicks now and then, and that is worth full speed; so the quietest moment counts
+  let rest = Infinity;
+  for (let i = 0; i < 6; i++) rest = Math.min(rest, await drawings(400));
+  expect(rest).toBeGreaterThan(5); // the fish breathes
+  expect(rest).toBeLessThan(36);
+  const [x, y] = await spot(page, -1.05, 0.25),
+    awake = drawings(700);
+  for (let i = 0; i < 20; i++) {
+    await page.mouse.move(x + i * 4, y);
+    await page.waitForTimeout(25);
+  }
+  expect(await awake).toBeGreaterThan(rest * 1.3);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await enter(page);
+  await settle();
+  expect(await drawings(1500)).toBeLessThan(2);
+});
+test('?perf shows the numbers for trying a real phone', async ({ page }) => {
+  await enter(page, '&perf');
+  await expect(page.locator('.readout')).toContainText(/drawings a second[\s\S]*screen \d+ Hz/, { timeout: 8000 });
+});
 test('striking one spot again and again breaks the board, and starting fresh brings a new one', async ({ page }) => {
   await enter(page);
   await page.evaluate(() => {

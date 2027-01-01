@@ -33,8 +33,19 @@ const person = Astro.site && {
     {/* in the picture the first name is stitched into the towel: art/name.py */}
     <h1 class="for-screen-readers">{SITE.name}</h1>
     <Bar home />
-    <div class="kitchen"><canvas aria-hidden="true"></canvas></div>
-    <p class="loading">Setting out the food…</p>
+    <div class="kitchen">
+      <div class="loading">
+        <svg viewBox="0 0 120 34" aria-hidden="true">
+          <path d="M2 25C14 12 34 4 72 4v21Z" fill="#eef3f5" stroke="#17233f" stroke-width="2.5" stroke-linejoin="round" />
+          <path d="M9 21h62" stroke="#a9bac4" stroke-width="2" stroke-linecap="round" />
+          <path d="M72 4h6v13h-6Z" fill="#e0b13c" stroke="#17233f" stroke-width="2.5" stroke-linejoin="round" />
+          <path d="M78 5h34q6 0 6 6t-6 6H78Z" fill="#1f45b8" stroke="#17233f" stroke-width="2.5" stroke-linejoin="round" />
+        </svg>
+        <p>Setting out the food…</p>
+        <div class="loading-bar"><i></i></div>
+      </div>
+      <canvas aria-hidden="true"></canvas>
+    </div>
     <nav class="by-hand" aria-label="Ingredients">
       {INGREDIENTS.map((i) => <button type="button" data-food={i.id}>{i.label ? `${i.name}: ${titles[i.section]}` : `${i.name}: try to cut it`}</button>)}
       <button type="button" data-prop="fresh">Start fresh</button>

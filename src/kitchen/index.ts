@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { pause } from './pause';
 import { KitchenAudio } from './audio/audio';
 import { Clock } from './clock';
 import { before, overCrack, sideOf, type Half } from './board';
@@ -13,8 +14,10 @@ import { EDGE, HANDLE_END } from './knife/shape';
 import { clamp, lerp, smooth, type Vec3 } from './math';
 import { readModels, type Models } from './models';
 import { Physics } from './physics/world';
+import { EFFORT, Governor, levelFor, SHARP } from './quality';
 import { Kitchen, type Hit } from './sim';
 import { viewDrop } from './thump/heat';
+import { Changes } from './view/changes';
 import { Drops } from './view/drops';
 import { Guide } from './view/guide';
 import { KnifeView, seen } from './view/knife';
@@ -73,15 +76,12 @@ function putDownAt(l: LayoutId, yaw: number): [number, number] {
     b = turn(yaw);
   return [x + a[0] - b[0], y + a[1] - b[1]];
 }
-const QUALITY = [
-  { pixels: 2, shadow: 2048 },
-  { pixels: 1.5, shadow: 2048 },
-  { pixels: 1.1, shadow: 1024 },
-  { pixels: 0.8, shadow: 1024 },
-] as const;
 
 /** A press on food becomes a cut if it is short, and picks the food up if the button stays down this long (ms) or the mouse moves this far (px). Let go again soon and in the same place, it was a slow click after all. */
 const HOLD = { after: 170, slip: 7, slow: 600 };
+
+/** The share of the loading that is over once every file is there. */
+const DOWNLOADED = 0.78;
 
 /** The living kitchen. The page talks to it only through this class and the events it is given. */
 export class KitchenApp {
@@ -110,11 +110,13 @@ export class KitchenApp {
   private lastFrame = 0;
   private running = false;
   private dead = false;
-  private quality = 0;
-  private slow = 0;
-  /** for how many seconds on end it has been far too slow */
-  private crawling = 0;
-  private frames = 0;
+  private governor!: Governor;
+  /** how long the last frame kept the processor busy, in seconds */
+  private work = 0;
+  private drawn = 0;
+  private changes = new Changes();
+  /** when something other than the breathing fish last moved */
+  private movedAt = 0;
   // the hand
   private pointer: { x: number; y: number } | null = null;
   private hand: { x: number; y: number; vx: number; vy: number } = { x: 0, y: 0, vx: 0, vy: 0 };
@@ -152,11 +154,20 @@ export class KitchenApp {
         powerPreference: 'high-performance',
       });
       const r = this.renderer;
+      r.info.autoReset = false; // `draw` does it, so that the numbers cover every pass of a frame
       r.shadowMap.enabled = true;
       r.shadowMap.type = THREE.PCFShadowMap;
       r.toneMapping = THREE.NoToneMapping;
       r.setClearColor('#2c8e82');
-      if (matchMedia('(pointer: coarse)').matches) this.quality = 1;
+      r.shadowMap.autoUpdate = false; // `draw` says when
+      this.governor = new Governor(
+        levelFor({
+          touch: matchMedia('(pointer: coarse)').matches,
+          memory: (navigator as { deviceMemory?: number }).deviceMemory,
+          cores: navigator.hardwareConcurrency,
+          widest: r.capabilities.maxTextureSize,
+        }),
+      );
       const base = `${this.options.base}kitchen/`;
       this.measure();
       this.layout = this.wantedLayout();
@@ -165,27 +176,50 @@ export class KitchenApp {
         if (!a.ok) throw new Error(`could not load ${u}`);
         return (await a.json()) as T;
       };
-      const [index, bin, look, window_, textures] = await Promise.all([
-        json<Parameters<typeof readModels>[0]>(`${base}food.json`),
-        unpack(`${base}food.pack`),
-        loadLook(`${base}look.pack`),
+      // the pictures report to this by themselves, and the other files do it here
+      const files = THREE.DefaultLoadingManager,
+        counted = async <T>(name: string, file: Promise<T>): Promise<T> => {
+          files.itemStart(name);
+          const got = await file;
+          files.itemEnd(name);
+          return got;
+        };
+      files.onProgress = (_, got, all) => {
+        this.events.progress((DOWNLOADED * got) / all);
+      };
+      const [index, bin, look, window_, textures, , , shine] = await Promise.all([
+        counted('food.json', json<Parameters<typeof readModels>[0]>(`${base}food.json`)),
+        counted('food.pack', unpack(`${base}food.pack`)),
+        counted('look.pack', loadLook(`${base}look.pack`)),
         new THREE.TextureLoader().loadAsync(`${base}window-light.webp`),
-        loadTextures(base),
+        loadTextures(base, this.upload),
         this.plate(this.layout),
-        Physics.load(),
+        counted('physics', Physics.load()),
+        this.reflections(),
       ]);
-      if (this.dead) return;
+      files.onProgress = undefined;
+      if (this.dead || !shine) return;
       window_.colorSpace = THREE.NoColorSpace;
       shared.uLook.value = look;
       shared.uWindow.value = window_;
+      // all of this takes a while on a phone, so the page gets a chance to answer in between
+      await pause();
       this.models = readModels(index, bin);
-      this.materials = new Materials(textures, makeShine(r));
-      this.scene.environment = makeSurroundings(r);
+      await pause();
+      if (this.isDead()) return;
+      this.materials = new Materials(textures, shine);
       this.scene.environmentRotation.set(0, 0, 0);
+      this.scene.matrixWorldAutoUpdate = false; // `draw` does it once for all passes
       this.camera.layers.enable(SCENERY);
       this.knife = new KnifeView(this.models, this.materials);
       this.sim = new Kitchen(this.models, this.layout, this.options.seed ?? (Math.random() * 1e9) | 0);
+      this.events.progress(0.85);
+      await pause();
+      if (this.isDead()) return;
       await this.build(this.layout);
+      this.events.progress(0.93);
+      await pause();
+      if (this.isDead()) return;
       this.sim.still = this.options.reducedMotion;
       this.arriveFrom = this.options.skipArrival || this.options.reducedMotion ? -99 : 0;
       // Compile every material in the background. This must come before the first `resize()`: that draws, and drawing
@@ -249,15 +283,34 @@ export class KitchenApp {
       this.draw(0);
       this.resume();
       this.audio.prepare();
+      this.events.progress(1);
       this.events.ready();
     } catch (e) {
       this.events.failed(e instanceof Error ? e.message : String(e));
       this.destroy();
     }
   }
+  /** Hands a picture to the graphics card as soon as it is there, one at a time, instead of all of them with the first drawing. */
+  private upload = (t: THREE.Texture): void => {
+    if (!this.dead) this.renderer.initTexture(t);
+  };
+  /** What the blade mirrors, and the light from all around. Neither needs a download, so there is time for it while those are under way. */
+  private async reflections(): Promise<THREE.Texture | null> {
+    await pause();
+    if (this.dead) return null;
+    const shine = makeShine(this.renderer);
+    await pause();
+    if (!this.dead) this.scene.environment = makeSurroundings(this.renderer);
+    return shine;
+  }
+  /** After waiting, when the kitchen may have been closed in the meantime. */
+  private isDead(): boolean {
+    return this.dead;
+  }
   private plate(l: LayoutId): Promise<[THREE.Texture, THREE.Texture]> {
-    const small =
-        Math.max(((this.size.w * Math.min(devicePixelRatio, 2)) / this.size.unitsW) * FRAME[l].plate[0], 0) < 2300,
+    // the size on screen once this layout is shown, which may not be the one shown now
+    const [, tall] = this.frameOf(l),
+      small = ((this.size.h * Math.min(devicePixelRatio, 2)) / tall) * FRAME[l].plate[0] < 2300,
       key = l + (small ? '-small' : '');
     let p = this.plates.get(key);
     if (!p) {
@@ -268,6 +321,7 @@ export class KitchenApp {
         t.colorSpace = THREE.SRGBColorSpace;
         t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping;
         t.anisotropy = 4;
+        this.upload(t);
         return t;
       };
       p = Promise.all([get('sun'), get('shade')]);
@@ -290,13 +344,9 @@ export class KitchenApp {
         this.drops.group,
         this.food.group,
       );
-      old.dispose();
-      this.labels.dispose();
-      this.tally.dispose();
-      this.props.dispose();
-      this.drops.dispose();
       this.food.clear();
     }
+    const past = old ? [old, this.labels, this.tally, this.props, this.drops] : [];
     if (this.sun) {
       this.scene.remove(this.sun, this.sun.target);
       this.sun.shadow.map?.dispose();
@@ -304,7 +354,7 @@ export class KitchenApp {
     this.plates.clear();
     this.layout = l;
     const [w, h] = l === 'desktop' ? [17.5, 11] : [9.8, 18.4];
-    this.sun = makeSun(QUALITY[this.quality]!.shadow, w, h);
+    this.sun = makeSun(this.sharp.shadow, w, h);
     this.stage = new Stage(this.renderer, l, sun, shade);
     this.food = new FoodView(this.sim, this.materials);
     this.labels = new Labels(l, { radio: this.audio.muted ? 'Sound off' : 'Sound on', bowl: 'Start fresh' });
@@ -332,9 +382,16 @@ export class KitchenApp {
       const [a, b] = [BOARD[from], BOARD[l]];
       for (const m of marks) this.stage.marks.stamp({ ...m, x: (m.x * b[0]) / a[0], y: (m.y * b[1]) / a[1] });
     } else for (const m of marks) this.stage.marks.stamp(m);
+    this.changes.all();
     this.halves = [];
     this.stage.worn(this.sim.spots);
     this.tear('before');
+    if (past.length) {
+      // what both layouts draw with is only kept if the new one asks for it before the old one is gone
+      this.renderer.compile(this.scene, this.camera);
+      this.stage.updateContact(this.scene);
+      for (const p of past) p.dispose();
+    }
   }
 
   // ---------------------------------------------------------------- fitting the window
@@ -369,11 +426,10 @@ export class KitchenApp {
           this.switching = false;
         });
     }
-    const [nw, nh] = FRAME[this.layout].need,
-      aspect = w / h,
-      tall = Math.max(nh, nw / aspect);
+    const [wide, tall] = this.frameOf(this.layout),
+      aspect = w / h;
     this.size.unitsH = tall;
-    this.size.unitsW = tall * aspect;
+    this.size.unitsW = wide;
     this.camera.fov = (2 * Math.atan(tall / 2 / CAMERA_Z) * 180) / Math.PI;
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
@@ -387,11 +443,18 @@ export class KitchenApp {
     this.labels.spread(this.apart);
     this.tally.spread(this.apart);
     this.sim.moveProps(this.apart);
-    this.renderer.setPixelRatio(
-      Math.min(this.quality ? devicePixelRatio : devicePixelRatio * 1.5, QUALITY[this.quality]!.pixels),
-    );
+    const { pixels, finer } = this.sharp;
+    this.renderer.setPixelRatio(Math.min(finer ? devicePixelRatio * 1.5 : devicePixelRatio, pixels));
     this.renderer.setSize(w, h, false);
+    this.wake(); // a canvas that changes its size is empty until it is drawn on
     if (!this.running) this.draw(0);
+  }
+  /** How much of the kitchen a layout shows on this screen, in board units. */
+  private frameOf(l: LayoutId): [number, number] {
+    const [nw, nh] = FRAME[l].need,
+      aspect = this.size.w / this.size.h,
+      tall = Math.max(nh, nw / aspect);
+    return [tall * aspect, tall];
   }
   /** Screen position to a point at board height. */
   private toBoard(x: number, y: number): [number, number] {
@@ -412,17 +475,25 @@ export class KitchenApp {
   private busyUntil = 0;
   private point(x: number, y: number): void {
     this.pointer = { x, y };
+    this.wake();
+  }
+  /** Something is about to happen that `calm` cannot see coming. */
+  private wake(): void {
     this.busyUntil = performance.now() + 700;
   }
-  /** Nothing moving but the fish breathing: no need to draw at a fast screen's full speed. */
+  /** Nothing moves but the fish, breathing. The knife may be in the hand, as long as the hand is still. */
   private get calm(): boolean {
+    const now = performance.now(),
+      { chop, fish, awake, waves, time } = this.sim;
     return (
-      !this.sim.chop &&
-      !this.held &&
+      now > this.busyUntil &&
+      now - this.movedAt > 250 &&
+      !chop &&
+      !this.grip &&
       !this.arriving &&
-      (this.sim.fish ? this.sim.fish.state === 'calm' && this.sim.awake <= 1 : this.sim.awake === 0) &&
+      (fish ? fish.state === 'calm' && awake <= 1 : awake === 0) &&
       this.drops.waterCount === 0 &&
-      performance.now() > this.busyUntil
+      !waves.some((w) => time - w.t < 0.6) // the ring that spreads from a blow
     );
   }
   private touchAt(x: number, y: number): void {
@@ -550,6 +621,7 @@ export class KitchenApp {
   // ---------------------------------------------------------------- what the page can ask for
   /** Keyboard focus moved to an ingredient's button. */
   aim(id: FoodId | null): void {
+    this.wake();
     this.keyFood = id;
     if (id) {
       this.pointer = null;
@@ -568,6 +640,8 @@ export class KitchenApp {
     this.sim.cancelOpen();
   }
   reset(): void {
+    this.wake();
+    this.governor.fresh();
     this.sim.reset();
     this.sim.opened.clear();
     this.stage.marks.clear();
@@ -584,6 +658,7 @@ export class KitchenApp {
   setMuted(m: boolean): void {
     this.audio.setMuted(m);
     if (!this.ready) return;
+    this.wake();
     this.props.sound(!m);
     this.labels.rename('radio', m ? 'Sound off' : 'Sound on');
     this.relayer();
@@ -619,6 +694,7 @@ export class KitchenApp {
   private run(): void {
     if (!this.wanted || this.running || this.dead || document.hidden) return;
     this.running = true;
+    this.wake();
     this.lastFrame = performance.now();
     this.frame = requestAnimationFrame(this.tick);
   }
@@ -664,46 +740,54 @@ export class KitchenApp {
   private tick = (now: number): void => {
     if (!this.running) return;
     this.frame = requestAnimationFrame(this.tick);
-    if (this.calm && now - this.lastFrame < 12) return;
+    const { calm } = this,
+      listening = calm && this.governor.curious;
+    if (calm && !listening && this.governor.tooSoon((now - this.lastFrame) / 1000)) return;
     const since = (now - this.lastFrame) / 1000,
       dt = clamp(since, 0, 0.1);
     /* the first frame can be stamped earlier than the start: time must never run backward */ this.lastFrame = now;
-    this.pace(dt);
-    if (this.crawls(since)) return;
+    if (!this.keepUp(since, calm)) return;
+    const from = performance.now();
     this.advance(dt);
-    this.draw(dt);
+    if (!listening) this.draw(dt, false, calm);
+    this.silent = listening;
+    this.work = (performance.now() - from) / 1000;
   };
-  /** Lowers picture quality, never physics or input, when a device cannot keep up. */
-  private pace(dt: number): void {
-    this.frames++;
-    if (this.frames < 40 || dt > 0.09) return;
-    this.slow = this.slow * 0.96 + dt * 0.04;
-    if (this.slow > 0.0235 && this.quality < QUALITY.length - 1 && this.frames > 130) {
-      this.lower(this.quality + 1);
-    }
+  /** nothing was drawn in the last frame, to hear how often the screen refreshes by itself */
+  private silent = false;
+  private get sharp(): (typeof SHARP)[number] {
+    return SHARP[this.governor.sharp]!;
   }
-  private lower(to: number): void {
-    this.quality = to;
-    this.frames = 0;
-    this.slow = 0;
+  /** Lets the governor look at the last frame and does what it says. Returns false when the kitchen has given up. */
+  private keepUp(since: number, calm: boolean): boolean {
+    const g = this.governor,
+      was = this.sharp;
+    if (this.options.patient && since > 0.09) return true;
+    switch (this.silent ? g.hear(since, this.work) : g.judge(since, this.work, calm ? g.rest : 1 / 60, !calm)) {
+      case 'changed':
+        if (this.sharp !== was) this.refocus();
+        break;
+      case 'tidy':
+        // everything else was tried: fewer crumbs are better than no kitchen, and the plain menu is better than one that stands still
+        if (this.sim.tidy()) break;
+        if (g.plainest() === 'changed') {
+          this.refocus();
+          break;
+        }
+        this.events.failed('this device is too slow for it');
+        this.destroy();
+        return false;
+    }
+    return true;
+  }
+  /** The picture and the sun's shadows get the sharpness that the governor wants. */
+  private refocus(): void {
+    this.changes.all();
     const s = this.sun!.shadow;
-    s.mapSize.set(QUALITY[to]!.shadow, QUALITY[to]!.shadow);
+    s.mapSize.set(this.sharp.shadow, this.sharp.shadow);
     s.map?.dispose();
     s.map = null;
     this.resize();
-  }
-  /** Under 11 frames a second for two seconds on end is no hitch. The lowest quality gets one chance; then the plain menu is the better site. */
-  private crawls(since: number): boolean {
-    this.crawling = since > 0.09 ? this.crawling + Math.min(since, 0.5) : 0;
-    if (this.crawling < 2 || this.options.patient) return false;
-    this.crawling = 0;
-    if (this.quality < QUALITY.length - 1) {
-      this.lower(QUALITY.length - 1);
-      return false;
-    }
-    this.events.failed('this device is too slow for it');
-    this.destroy();
-    return true;
   }
   private advance(dt: number): void {
     this.carry();
@@ -1027,23 +1111,43 @@ export class KitchenApp {
     return b < 1 ? 0.16 * 4 * b * (1 - b) : 0;
   };
 
-  private draw(dt: number): void {
+  /** Shadows are only drawn again when something that casts one has moved. `whole` does so at once; otherwise the level may put it off for a frame or two, unless there are none to go on with. While all is `calm`, a picture that would be the same as the last one is not drawn. */
+  private draw(dt: number, whole = true, calm = false): void {
     if (!this.ready || this.dead) return;
     const t = this.clock.time,
-      calm = this.options.reducedMotion;
+      still = this.options.reducedMotion;
     this.food.sync(this.clock.alpha, this.arriving ? this.dropIn : () => 0);
     this.dent();
     const k = this.stage.update(this.clock.frozen ? 0 : dt);
     if (this.labels.torn) this.labels.torn.k = k;
-    this.props.update(dt, t, this.sim.waves, calm);
+    this.props.update(dt, t, this.sim.waves, still);
     this.labels.update(dt, this.sim);
-    this.tally.update(dt, calm);
+    this.tally.update(dt, still);
     this.drops.update(this.clock.frozen ? 0 : dt);
-    this.camera.position.set(0, 0, CAMERA_Z + (calm ? 0 : viewDrop(this.sim.waves, this.sim.time)));
-    this.stage.ripple(this.sim.waves, this.sim.time, !calm && this.quality < 3);
-    this.stage.updateContact(this.scene);
+    this.camera.position.set(0, 0, CAMERA_Z + (still ? 0 : viewDrop(this.sim.waves, this.sim.time)));
+    this.stage.ripple(this.sim.waves, this.sim.time, !still && this.sharp.ripple);
+    this.scene.updateMatrixWorld();
+    const { changes } = this,
+      { sun, contact } = EFFORT[this.governor.effort]!;
+    const moved = changes.look(this.scene),
+      breath = this.sim.fish?.skin.breathed;
+    if (moved) this.movedAt = performance.now();
+    if (calm && !moved && !changes.sun && !changes.contact && breath === this.breath) return;
+    this.breath = breath;
+    this.drawn++;
+    this.renderer.info.reset();
+    if (changes.contact && (whole || this.drawn % contact === 0)) {
+      this.stage.updateContact(this.scene);
+      changes.contact = false;
+    }
+    if (changes.sun && (whole || !this.sun!.shadow.map || this.drawn % sun === 0)) {
+      this.renderer.shadowMap.needsUpdate = true;
+      changes.sun = false;
+    }
     this.renderer.render(this.scene, this.camera);
   }
+  /** how the chest of the fish stood in the last picture */
+  private breath: number | undefined;
   private dentAmount = 0;
   private dent(): void {
     const c = this.sim.chop,
@@ -1064,7 +1168,11 @@ export class KitchenApp {
     voices: number;
     sounds: number;
     quality: number;
-    frameMs: number;
+    effort: number;
+    /** drawings since the start */ drawn: number;
+    /** milliseconds of the processor's time in the last frame */ work: number;
+    /** milliseconds between two refreshes of the screen */ beat: number;
+    buffer: string;
     layout: LayoutId;
     calls: number;
     triangles: number;
@@ -1079,8 +1187,12 @@ export class KitchenApp {
       awake: this.sim.awake,
       voices: this.audio.voiceCount,
       sounds: this.audio.played,
-      quality: this.quality,
-      frameMs: this.slow * 1000,
+      quality: this.governor.sharp,
+      effort: this.governor.effort,
+      drawn: this.drawn,
+      work: this.work * 1000,
+      beat: this.governor.beat * 1000,
+      buffer: `${this.canvas.width} x ${this.canvas.height}`,
       layout: this.layout,
       calls: i.calls,
       triangles: i.triangles,
@@ -1105,6 +1217,7 @@ export class KitchenApp {
     if (this.renderer) {
       this.stage?.dispose();
       this.renderer.dispose();
+      this.renderer.forceContextLoss(); // otherwise the graphics memory stays taken until the page is left
     }
   }
 }

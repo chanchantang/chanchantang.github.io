@@ -7,6 +7,7 @@ const $ = <T extends Element>(q: string): T => document.querySelector<T>(q)!;
 const canvas = $<HTMLCanvasElement>('.kitchen canvas'),
   status = $<HTMLElement>('[data-say]'),
   hands = $<HTMLElement>('.by-hand'),
+  loading = $<HTMLElement>('.loading'),
   query = new URLSearchParams(location.search),
   /** a visit for looking inside: no arrival, and the kitchen runs however slow it is */
   inspect = query.has('inspect');
@@ -95,10 +96,22 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------------------------------------------------------------- the kitchen itself
+/** Loads the pictures on the closed trays. Called once the kitchen no longer needs the connection, so that no tray opens half empty. */
+function decorate(): void {
+  for (const i of document.querySelectorAll<HTMLImageElement>('.tray .garnish')) i.loading = 'eager';
+}
+/** Asks for graphics once and hands them straight back: a phone has little room for a second set. */
+function hasGraphics(): boolean {
+  // without a graphics card the processor would have to draw, and the whole page would crawl
+  const gl = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: !inspect });
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  return !!gl;
+}
 function failed(reason: string): void {
   console.warn(`Kitchen unavailable: ${reason}`);
   kitchen = null;
   document.body.dataset.kitchen = 'failed';
+  decorate();
   hands.hidden = true;
   $<HTMLElement>('.menu-note').hidden = false;
   for (const a of document.querySelectorAll<HTMLAnchorElement>('.menu [data-section]'))
@@ -109,12 +122,7 @@ async function start(): Promise<void> {
   if (started) return;
   started = true;
   delete document.body.dataset.kitchen;
-  if (
-    query.has('no-kitchen') ||
-    typeof WebAssembly === 'undefined' ||
-    // without a graphics card the processor would have to draw, and the whole page would crawl
-    !document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: !inspect })
-  ) {
+  if (query.has('no-kitchen') || typeof WebAssembly === 'undefined' || !hasGraphics()) {
     failed('WebGL 2, a graphics card or WebAssembly is missing');
     return;
   }
@@ -124,12 +132,24 @@ async function start(): Promise<void> {
     const app = new KitchenApp(
       canvas,
       {
+        progress: (share) => {
+          loading.style.setProperty('--done', share.toFixed(3));
+        },
         ready: () => {
           kitchen = app;
           document.body.dataset.kitchen = 'ready';
+          // the kitchen has faded in over it by then
+          setTimeout(() => {
+            loading.hidden = true;
+          }, 500);
+          decorate();
           settings.visit();
           if (windows.current) app.pause();
           if (inspect) (window as unknown as { kitchen: KitchenApp }).kitchen = app;
+          if (query.has('perf'))
+            void import('./readout').then((r) => {
+              r.showReadout(app);
+            });
         },
         open: (section, food) => {
           const x = app.simulation.middleOf(food)?.[0] ?? 0;

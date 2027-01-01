@@ -361,11 +361,13 @@ class Contact {
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(0, 0, 5);
     const [bw, bh] = BOARD[layout];
+    // the board's size is not written into the program, so that both layouts can share it
     this.depth = new THREE.ShaderMaterial({
       side: THREE.DoubleSide,
+      uniforms: { half_: { value: new THREE.Vector2(bw / 2, bh / 2) } },
       vertexShader:
         'varying vec3 p; void main(){ vec4 q = vec4(position, 1.0);\n#ifdef USE_INSTANCING\n q = instanceMatrix * q;\n#endif\n q = modelMatrix * q; p = q.xyz; gl_Position = projectionMatrix * viewMatrix * q; }',
-      fragmentShader: `varying vec3 p; void main(){ float on = step(abs(p.x), ${(bw / 2).toFixed(2)}) * step(abs(p.y), ${(bh / 2).toFixed(2)}); float h = max(0.0, p.z - mix(${COUNTER_Z}, 0.0, on)); gl_FragColor = vec4(vec3(exp(-h * 3.4)), 1.0); }`,
+      fragmentShader: `varying vec3 p; uniform vec2 half_; void main(){ float on = step(abs(p.x), half_.x) * step(abs(p.y), half_.y); float h = max(0.0, p.z - mix(${COUNTER_Z}, 0.0, on)); gl_FragColor = vec4(vec3(exp(-h * 3.4)), 1.0); }`,
     });
     this.blur = new THREE.ShaderMaterial({
       depthTest: false,

@@ -30,13 +30,15 @@ const RELIEFS = {
   onionR: 'onion-relief',
 } as const;
 export type Textures = Record<keyof typeof FILES | keyof typeof RELIEFS, THREE.Texture>;
-export async function loadTextures(base: string): Promise<Textures> {
+/** `ready` is called with each picture as it arrives. */
+export async function loadTextures(base: string, ready: (t: THREE.Texture) => void): Promise<Textures> {
   const l = new THREE.TextureLoader(),
     get = async ([k, f]: [string, string], colour: boolean): Promise<[string, THREE.Texture]> => {
       const t = await l.loadAsync(`${base}${f}.webp`);
       t.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       t.anisotropy = 4;
       if (/cheese|Skin/.test(k)) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      ready(t);
       return [k, t];
     };
   return Object.fromEntries(
