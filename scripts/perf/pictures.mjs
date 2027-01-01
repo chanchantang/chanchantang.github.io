@@ -1,7 +1,7 @@
 // Compares how two finished builds look: node scripts/perf/pictures.mjs <folder before> <folder after>
 // Both play the same seeded scene step by step, so the pictures should match exactly. Ones that differ are saved in .cache/perf/.
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { cutMuch, DESK, launch, open, PHONE, ready, serve } from './lib.mjs';
+import { cutMuch, DESK, launch, open, PHONE, ready, serve, tame } from './lib.mjs';
 
 const keep = process.argv.includes('--keep'), // saves every picture, also the ones that match
   [before, after] = process.argv.slice(2).filter((a) => a !== '--keep'),
@@ -9,18 +9,6 @@ const keep = process.argv.includes('--keep'), // saves every picture, also the o
   MOST = 0.0005; // the share of such pixels that still counts as the same picture
 if (!after) throw new Error('name two folders: the build before and the build after');
 
-/** Runs before the page: the same chances every time, and the kitchen stops before it plays a single frame by itself. */
-const tame = () => {
-  let s = 12345;
-  Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  new MutationObserver(() => {
-    const k = window.kitchen;
-    if (document.body?.dataset.kitchen !== 'ready' || !k || window.tamed) return;
-    window.tamed = true;
-    k.running = false;
-    cancelAnimationFrame(k.frame);
-  }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-kitchen'] });
-};
 /** Plays one scene and hands back a picture of each moment. */
 async function play(folder, device) {
   const site = await serve(folder),

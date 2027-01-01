@@ -75,6 +75,18 @@ export async function open(browser, url, device, { cpu = 1, net, path = '/?inspe
 export const ready = (page) =>
   page.waitForFunction(() => document.body.dataset.kitchen === 'ready', null, { timeout: 90_000 });
 
+/** Runs before the page: the same chances every time, and the kitchen stops before it plays a single frame by itself. */
+export const tame = () => {
+  let s = 12345;
+  Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  new MutationObserver(() => {
+    const k = window.kitchen;
+    if (document.body?.dataset.kitchen !== 'ready' || !k || window.tamed) return;
+    window.tamed = true;
+    k.running = false;
+    cancelAnimationFrame(k.frame);
+  }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-kitchen'] });
+};
 /** Runs in the page: cuts food into many pieces through the simulation, without opening a tray. */
 export const cutMuch = async (cuts) => {
   const s = window.kitchen.simulation,
