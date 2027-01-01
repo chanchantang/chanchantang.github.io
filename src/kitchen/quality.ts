@@ -136,16 +136,18 @@ export class Governor {
   get curious(): boolean {
     return !!this.heard;
   }
-  /** One refresh of the screen during which nothing was drawn. */
-  hear(gap: number): Verdict {
+  /** One refresh of the screen during which nothing was drawn. `work` is what the kitchen still did in it. */
+  hear(gap: number, work: number): Verdict {
     const list = this.heard;
     if (!list) return 'fine';
-    list.push(gap);
+    list.push(work < gap * 0.4 ? gap : 0); // otherwise the kitchen itself may be what the screen waited for
     if (list.length < 9) return 'fine';
     this.heard = null;
     // the first ones may still wait for the last drawing
-    const was = this.beat;
-    this.beat = list.slice(2).sort((a, b) => a - b)[3]!;
+    const was = this.beat,
+      beat = list.slice(2).sort((a, b) => a - b)[3]!;
+    if (!beat) return 'fine';
+    this.beat = beat;
     // the frames were as quick as the screen allows, so the steps down were for nothing
     if (this.beat > 0.024 && this.beat > was * 1.3) return this.set(this.start.sharp, this.start.effort);
     return 'fine';

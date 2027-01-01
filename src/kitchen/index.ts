@@ -747,7 +747,7 @@ export class KitchenApp {
     const g = this.governor,
       was = this.sharp;
     if (this.options.patient && since > 0.09) return true;
-    switch (this.silent ? g.hear(since) : g.judge(since, this.work, 1 / (calm ? REST : 60), !calm)) {
+    switch (this.silent ? g.hear(since, this.work) : g.judge(since, this.work, 1 / (calm ? REST : 60), !calm)) {
       case 'changed': {
         if (this.sharp === was) break;
         this.changes.all();

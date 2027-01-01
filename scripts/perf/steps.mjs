@@ -1,9 +1,11 @@
 // Times single steps of the same scene in two or more builds: node scripts/perf/steps.mjs <folder> <folder> ...
+// Options: CUTS=25,125 how much is cut, ROUNDS=3 how often each build plays.
 // The builds take turns, and nothing waits for the screen, so this is far steadier than counting frames. It times the processor only.
 import { cutMuch, launch, open, PHONE, ready, serve, tame } from './lib.mjs';
 
 const folders = process.argv.slice(2),
-  ROUNDS = 3,
+  ROUNDS = Number(process.env.ROUNDS ?? 3),
+  CUTS = (process.env.CUTS ?? '25,125').split(',').map(Number),
   SLOWER = 4,
   median = (a) => [...a].sort((x, y) => x - y)[a.length >> 1],
   found = new Map();
@@ -50,7 +52,7 @@ async function once(folder, cuts) {
     site.close();
   }
 }
-for (const cuts of [25, 125])
+for (const cuts of CUTS)
   for (let i = 0; i < ROUNDS; i++)
     for (const f of folders) {
       const r = await once(f, cuts),
@@ -59,8 +61,8 @@ for (const cuts of [25, 125])
       for (const n of ['rest', 'draw', 'step']) all[n].push(median(r[n]));
       Object.assign(all, { pieces: r.pieces, calls: r.calls });
     }
-const show = (a) => `${median(a).toFixed(1)} (${Math.min(...a).toFixed(1)}-${Math.max(...a).toFixed(1)})`;
-console.log(`milliseconds at ${SLOWER}x slower: the median of ${ROUNDS} runs (lowest-highest)`);
+const show = (a) => `${median(a).toFixed(1)} (${a.map((v) => v.toFixed(0)).join(' ')})`;
+console.log(`milliseconds at ${SLOWER}x slower: the median of ${ROUNDS} runs (each run)`);
 for (const [key, r] of found)
   console.log(
     `${key.padEnd(22)} ${r.pieces} pieces, ${r.calls} draw calls; draw at rest ${show(r.rest)}, draw while one hops ${show(r.draw)}, a frame of physics ${show(r.step)}`,

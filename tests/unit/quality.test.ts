@@ -10,12 +10,13 @@ interface Fake {
   beat?: number;
   gpu?: (l: Level) => number;
   cpu?: (l: Level) => number;
+  /** the share of the processor's work that is left when nothing is drawn */ idle?: number;
 }
 const HZ60 = 1 / 60;
 /** Plays a device to a governor for a while. In every third second nobody touches anything. */
 function play(
   g: Governor,
-  { beat = HZ60, gpu = () => 0.004, cpu = () => 0.004 }: Fake,
+  { beat = HZ60, gpu = () => 0.004, cpu = () => 0.004, idle = 0.3 }: Fake,
   seconds: number,
 ): { said: Verdict[]; levels: string[]; away: number } {
   const said: Verdict[] = [],
@@ -25,10 +26,10 @@ function play(
     away = 0;
   const home = levels[0];
   while (t < seconds) {
-    const work = cpu(g),
-      gap = silent ? beat : Math.max(1, Math.ceil(Math.max(work, gpu(g)) / beat - 1e-6)) * beat,
+    const work = cpu(g) * (silent ? idle : 1),
+      gap = Math.max(1, Math.ceil(Math.max(work, silent ? 0 : gpu(g)) / beat - 1e-6)) * beat,
       quiet = Math.floor(t) % 3 === 2,
-      v = silent ? g.hear(gap) : g.judge(gap, work, HZ60, !quiet);
+      v = silent ? g.hear(gap, work) : g.judge(gap, work, HZ60, !quiet);
     silent = quiet && g.curious;
     t += gap;
     if (v !== 'fine') said.push(v);
@@ -80,6 +81,13 @@ describe('keeping up', () => {
     expect(`${g.sharp}/${g.effort}`).toBe('1/0');
     expect(r.away).toBeLessThan(4);
   });
+  it('does not take its own slowness for a slow screen', () => {
+    const g = new Governor(phone);
+    play(g, {}, 10);
+    const r = play(g, { cpu: () => 0.06, idle: 0.5 }, 60); // even without drawing, physics alone misses every other refresh
+    expect(`${g.sharp}/${g.effort}`).toBe('3/2');
+    expect(r.levels.slice(1)).not.toContain('1/0');
+  });
   it('is not impressed by a short hitch', () => {
     const g = new Governor(phone);
     play(g, {}, 10);
@@ -97,7 +105,7 @@ describe('keeping up', () => {
   });
   it('asks for fewer pieces only when it crawls at the plainest level', () => {
     const g = new Governor(phone),
-      r = play(g, { cpu: () => 0.12 }, 4.5);
+      r = play(g, { cpu: () => 0.12, idle: 1 }, 6);
     expect(r.said).toEqual(['changed', 'tidy']);
     expect(`${g.sharp}/${g.effort}`).toBe('3/2');
   });
