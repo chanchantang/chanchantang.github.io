@@ -130,6 +130,7 @@ export class Drops {
   }
   update(dt: number): void {
     this.water.update(dt);
+    if (this.bits.every((d) => d.landed) && this.written === this.bits.length) return; // nothing has moved since last time
     for (const d of this.bits) {
       d.age += dt;
       if (d.landed) continue;
@@ -144,7 +145,10 @@ export class Drops {
     }
     this.write(this.dry, this.bits);
     this.write(this.rough, this.bits);
+    this.written = this.bits.every((d) => d.landed) ? this.bits.length : -1;
   }
+  /** how many bits lie where they were last drawn, or -1 while any is in the air */
+  private written = 0;
   private level(x: number, y: number): number {
     const [w, h] = BOARD[this.layout];
     return Math.abs(x) < w / 2 && Math.abs(y) < h / 2 && !this.open(x, y) ? 0 : COUNTER_Z;
@@ -193,6 +197,7 @@ export class Drops {
     this.open = () => false;
     this.water.clear();
     this.bits = [];
+    this.written = 0;
     this.next = 0;
     this.dry.count = this.rough.count = 0;
   }

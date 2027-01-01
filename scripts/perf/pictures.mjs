@@ -9,9 +9,17 @@ const keep = process.argv.includes('--keep'), // saves every picture, also the o
   MOST = 0.0005; // the share of such pixels that still counts as the same picture
 if (!after) throw new Error('name two folders: the build before and the build after');
 
-const calmRandom = () => {
+/** Runs before the page: the same chances every time, and the kitchen stops before it plays a single frame by itself. */
+const tame = () => {
   let s = 12345;
   Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  new MutationObserver(() => {
+    const k = window.kitchen;
+    if (document.body?.dataset.kitchen !== 'ready' || !k || window.tamed) return;
+    window.tamed = true;
+    k.running = false;
+    cancelAnimationFrame(k.frame);
+  }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-kitchen'] });
 };
 /** Plays one scene and hands back a picture of each moment. */
 async function play(folder, device) {
@@ -19,17 +27,16 @@ async function play(folder, device) {
     b = await launch(),
     shots = [];
   try {
-    const { page, errors } = await open(b, site.url, device, { before: calmRandom });
+    const { page, errors } = await open(b, site.url, device, { before: tame });
     await ready(page);
     // from here on only this script moves time
     await page.evaluate(() => {
       const k = window.kitchen;
-      k.running = false;
-      cancelAnimationFrame(k.frame);
+      if (!window.tamed || k.sim.time > 0) throw new Error('the kitchen already played by itself');
       window.go = (seconds) => {
         for (let i = 0; i < Math.round(seconds * 60); i++) {
           k.advance(1 / 60);
-          k.draw(1 / 60);
+          k.draw(1 / 60, false); // as in play: shadows that did not change are not drawn again
         }
         k.sim.pendingOpen = null;
         return k.canvas.toDataURL();

@@ -148,6 +148,7 @@ export class FoodView {
     if (skin.bent === bent && skin.breathed === breathed) return;
     const turned = skin.bent !== bent;
     this.fishSeen = { bent: skin.bent, breathed: skin.breathed };
+    mesh.userData.shape = skin.bent; // the breath is too slight to draw the shadow again for
     const P = mesh.geometry.getAttribute('position') as THREE.BufferAttribute,
       N = mesh.geometry.getAttribute('normal') as THREE.BufferAttribute,
       pa = P.array as Float32Array,

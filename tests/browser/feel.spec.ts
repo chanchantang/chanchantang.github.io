@@ -352,6 +352,37 @@ test('a kitchen that crawls sheds crumbs before it gives up, and only then shows
   expect(await page.evaluate(() => document.body.dataset.tidied)).toBe('ready');
   await expect(page.locator('.menu').getByRole('link', { name: 'About me' })).toBeVisible();
 });
+test('rests while nothing moves, wakes at once for the mouse, and stands still for those who want no motion', async ({
+  page,
+}) => {
+  await enter(page);
+  const drawings = (ms: number): Promise<number> =>
+    page.evaluate(async (ms) => {
+      const k = window.kitchen,
+        from = k.report().drawn,
+        t = performance.now();
+      await new Promise((r) => setTimeout(r, ms));
+      return ((k.report().drawn - from) * 1000) / (performance.now() - t);
+    }, ms);
+  const settle = (): Promise<void> => page.waitForTimeout(4000); // the food has landed and the screen's own pace is known
+  await settle();
+  // the tail flicks now and then, and that is worth full speed; so the quietest moment counts
+  let rest = Infinity;
+  for (let i = 0; i < 6; i++) rest = Math.min(rest, await drawings(400));
+  expect(rest).toBeGreaterThan(5); // the fish breathes
+  expect(rest).toBeLessThan(36);
+  const [x, y] = await spot(page, -1.05, 0.25),
+    awake = drawings(700);
+  for (let i = 0; i < 20; i++) {
+    await page.mouse.move(x + i * 4, y);
+    await page.waitForTimeout(25);
+  }
+  expect(await awake).toBeGreaterThan(rest * 1.3);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await enter(page);
+  await settle();
+  expect(await drawings(1500)).toBeLessThan(2);
+});
 test('?perf shows the numbers for trying a real phone', async ({ page }) => {
   await enter(page, '&perf');
   await expect(page.locator('.readout')).toContainText(/drawings a second[\s\S]*screen \d+ Hz/, { timeout: 8000 });
