@@ -7,6 +7,7 @@ const $ = <T extends Element>(q: string): T => document.querySelector<T>(q)!;
 const canvas = $<HTMLCanvasElement>('.kitchen canvas'),
   status = $<HTMLElement>('[data-say]'),
   hands = $<HTMLElement>('.by-hand'),
+  loading = $<HTMLElement>('.loading'),
   query = new URLSearchParams(location.search),
   /** a visit for looking inside: no arrival, and the kitchen runs however slow it is */
   inspect = query.has('inspect');
@@ -131,9 +132,16 @@ async function start(): Promise<void> {
     const app = new KitchenApp(
       canvas,
       {
+        progress: (share) => {
+          loading.style.setProperty('--done', share.toFixed(3));
+        },
         ready: () => {
           kitchen = app;
           document.body.dataset.kitchen = 'ready';
+          // the kitchen has faded in over it by then
+          setTimeout(() => {
+            loading.hidden = true;
+          }, 500);
           decorate();
           settings.visit();
           if (windows.current) app.pause();

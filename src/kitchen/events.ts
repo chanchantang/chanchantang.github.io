@@ -44,6 +44,7 @@ export type OpenedBy = 'cut' | 'label' | 'button';
 export type PropAction = 'sound' | 'fresh';
 /** What the kitchen tells the page. */
 export interface KitchenEvents {
+  /** how much of the loading is done, from 0 to 1 */ progress(share: number): void;
   ready(): void;
   open(section: SectionId, food: FoodId, from: OpenedBy): void;
   cut(food: FoodId, landed: boolean, first: boolean): void;

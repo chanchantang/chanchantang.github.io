@@ -82,6 +82,8 @@ const HOLD = { after: 170, slip: 7, slow: 600 };
 
 /** Drawings a second while nothing moves but the breathing fish. That is smooth enough for a breath of two seconds, and saves a phone's battery. */
 const REST = 30;
+/** The share of the loading that is over once every file is there. */
+const DOWNLOADED = 0.78;
 
 /** The living kitchen. The page talks to it only through this class and the events it is given. */
 export class KitchenApp {
@@ -176,16 +178,28 @@ export class KitchenApp {
         if (!a.ok) throw new Error(`could not load ${u}`);
         return (await a.json()) as T;
       };
+      // the pictures report to this by themselves, and the other files do it here
+      const files = THREE.DefaultLoadingManager,
+        counted = async <T>(name: string, file: Promise<T>): Promise<T> => {
+          files.itemStart(name);
+          const got = await file;
+          files.itemEnd(name);
+          return got;
+        };
+      files.onProgress = (_, got, all) => {
+        this.events.progress((DOWNLOADED * got) / all);
+      };
       const [index, bin, look, window_, textures, , , shine] = await Promise.all([
-        json<Parameters<typeof readModels>[0]>(`${base}food.json`),
-        unpack(`${base}food.pack`),
-        loadLook(`${base}look.pack`),
+        counted('food.json', json<Parameters<typeof readModels>[0]>(`${base}food.json`)),
+        counted('food.pack', unpack(`${base}food.pack`)),
+        counted('look.pack', loadLook(`${base}look.pack`)),
         new THREE.TextureLoader().loadAsync(`${base}window-light.webp`),
         loadTextures(base, this.upload),
         this.plate(this.layout),
-        Physics.load(),
+        counted('physics', Physics.load()),
         this.reflections(),
       ]);
+      files.onProgress = undefined;
       if (this.dead || !shine) return;
       window_.colorSpace = THREE.NoColorSpace;
       shared.uLook.value = look;
@@ -201,9 +215,11 @@ export class KitchenApp {
       this.camera.layers.enable(SCENERY);
       this.knife = new KnifeView(this.models, this.materials);
       this.sim = new Kitchen(this.models, this.layout, this.options.seed ?? (Math.random() * 1e9) | 0);
+      this.events.progress(0.85);
       await pause();
       if (this.isDead()) return;
       await this.build(this.layout);
+      this.events.progress(0.93);
       await pause();
       if (this.isDead()) return;
       this.sim.still = this.options.reducedMotion;
@@ -269,6 +285,7 @@ export class KitchenApp {
       this.draw(0);
       this.resume();
       this.audio.prepare();
+      this.events.progress(1);
       this.events.ready();
     } catch (e) {
       this.events.failed(e instanceof Error ? e.message : String(e));

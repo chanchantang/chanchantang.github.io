@@ -129,11 +129,15 @@ test('a slow kitchen says that it is on its way', async ({ page }) => {
     await r.continue();
   });
   await page.goto('/?inspect');
-  const line = page.locator('.loading');
-  await page.waitForTimeout(600);
-  await expect(line).toBeHidden(); // a quick visit never sees it
+  const line = page.locator('.loading'),
+    done = (): Promise<number> =>
+      line.evaluate((e) => Number((e as HTMLElement).style.getPropertyValue('--done') || 0));
   await expect(line).toBeVisible({ timeout: 2500 });
+  await expect(line).toContainText('Setting out the food');
+  await expect.poll(done, { timeout: 3000 }).toBeGreaterThan(0.5); // everything but the one slow file
+  expect(await done()).toBeLessThan(0.8);
   await expect(page.locator('body')).toHaveAttribute('data-kitchen', 'ready', { timeout: 20_000 });
+  expect(await done()).toBe(1);
   await expect(line).toBeHidden();
   await page.goto('/?no-kitchen');
   await page.waitForTimeout(2200);
