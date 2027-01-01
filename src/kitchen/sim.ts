@@ -1001,7 +1001,7 @@ export class Kitchen {
   /** Keeps the number of loose pieces bearable: the smallest crumb makes room, so there is always something left to cut. */
   private sweep(f: IngredientProfile): void {
     const list = this.piecesOf(f.id),
-      extra = Math.max(0, list.length - f.cut.maxPieces),
+      extra = Math.max(0, list.length - Math.ceil(f.cut.maxPieces * this.room)),
       film = list.filter(
         (p) =>
           p.born > this.time - STEP / 2 && p.solids.reduce((v, q) => v + massOf(q).volume, 0) < FILM * p.radius ** 2,
@@ -1014,15 +1014,39 @@ export class Kitchen {
         .filter((q) => q.born < this.time - 0.05 && !this.pins.has(q.id))
         .sort((a, b) => a.radius - b.radius)
         .slice(0, Math.max(0, extra - worn.length)),
-    ])) {
-      this.physics.remove(p.body);
-      this.pieces.delete(p.id);
-      p.gone = this.time;
-      p.p0 = p.p;
-      p.q0 = p.q;
-      this.pins.delete(p.id);
-      this.swept.set(p.id, p);
+    ]))
+      this.brushOff(p);
+  }
+  private brushOff(p: Piece): void {
+    this.physics.remove(p.body);
+    this.pieces.delete(p.id);
+    p.gone = this.time;
+    p.p0 = p.p;
+    p.q0 = p.q;
+    this.pins.delete(p.id);
+    this.swept.set(p.id, p);
+  }
+  /** the share of the usual number of pieces that this device can bear */
+  private room = 1;
+  /** For a device that cannot keep up: brushes away the smallest crumbs and allows fewer from now on. Returns false when there is nothing left to brush away. */
+  tidy(): boolean {
+    let gone = false;
+    while (!gone && this.room > 1 / 8) {
+      this.room /= 2;
+      for (const f of INGREDIENTS)
+        for (const p of this.piecesOf(f.id)
+          .sort((a, b) => b.radius - a.radius)
+          .slice(Math.ceil(f.cut.maxPieces * this.room))) {
+          const inUse =
+            this.pins.has(p.id) ||
+            this.carried?.list.some((c) => c.piece === p) ||
+            (this.chop?.hit.on === 'food' && this.chop.hit.piece === p);
+          if (inUse) continue;
+          this.brushOff(p);
+          gone = true;
+        }
     }
+    return gone;
   }
   /** After the last stroke the hand lets go, and what it held settles back a little. */
   private release(c: Chop, n: Vec3): void {

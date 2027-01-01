@@ -87,7 +87,11 @@ export const cutMuch = async (cuts) => {
     const list = s.piecesOf(ids[i % 5]).sort((a, b) => b.radius - a.radius),
       piece = list[Math.floor(random() * Math.min(6, list.length))];
     if (!piece) continue;
-    s.press({ on: 'food', piece, at: piece.p });
+    try {
+      s.press({ on: 'food', piece, at: piece.p });
+    } catch {
+      // a press that would divide nothing can throw; the cut goes on all the same
+    }
     for (let j = 0; j < 48; j++) s.step();
     s.events.length = 0;
     if (i % 10 === 9) await new Promise((go) => setTimeout(go));

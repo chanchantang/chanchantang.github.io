@@ -327,6 +327,35 @@ test('a kitchen that gives up hands its graphics memory back', async ({ page }) 
   await page.waitForTimeout(300);
   expect(said).toEqual([]);
 });
+test('a kitchen that crawls sheds crumbs before it gives up, and only then shows the plain menu', async ({ page }) => {
+  await enter(page);
+  await page.evaluate(() => {
+    const k = window.kitchen as unknown as {
+      options: { patient: boolean };
+      draw: (dt: number, whole?: boolean) => void;
+      sim: { tidy: () => boolean };
+    };
+    // as on a hopeless device: every frame takes a tenth of a second
+    const draw = k.draw.bind(k),
+      tidy = k.sim.tidy.bind(k.sim);
+    k.draw = (...a) => {
+      draw(...a);
+      for (const until = performance.now() + 105; performance.now() < until;);
+    };
+    k.sim.tidy = () => {
+      document.body.dataset.tidied = document.body.dataset.kitchen;
+      return tidy();
+    };
+    k.options.patient = false;
+  });
+  await expect(page.locator('body')).toHaveAttribute('data-kitchen', 'failed', { timeout: 15_000 });
+  expect(await page.evaluate(() => document.body.dataset.tidied)).toBe('ready');
+  await expect(page.locator('.menu').getByRole('link', { name: 'About me' })).toBeVisible();
+});
+test('?perf shows the numbers for trying a real phone', async ({ page }) => {
+  await enter(page, '&perf');
+  await expect(page.locator('.readout')).toContainText(/drawings a second[\s\S]*screen \d+ Hz/, { timeout: 8000 });
+});
 test('striking one spot again and again breaks the board, and starting fresh brings a new one', async ({ page }) => {
   await enter(page);
   await page.evaluate(() => {

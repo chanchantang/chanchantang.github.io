@@ -13,6 +13,7 @@ import { EDGE, HANDLE_END } from './knife/shape';
 import { clamp, lerp, smooth, type Vec3 } from './math';
 import { readModels, type Models } from './models';
 import { Physics } from './physics/world';
+import { EFFORT, Governor, levelFor, SHARP } from './quality';
 import { Kitchen, type Hit } from './sim';
 import { viewDrop } from './thump/heat';
 import { Drops } from './view/drops';
@@ -73,12 +74,6 @@ function putDownAt(l: LayoutId, yaw: number): [number, number] {
     b = turn(yaw);
   return [x + a[0] - b[0], y + a[1] - b[1]];
 }
-const QUALITY = [
-  { pixels: 2, shadow: 2048 },
-  { pixels: 1.5, shadow: 2048 },
-  { pixels: 1.1, shadow: 1024 },
-  { pixels: 0.8, shadow: 1024 },
-] as const;
 
 /** A press on food becomes a cut if it is short, and picks the food up if the button stays down this long (ms) or the mouse moves this far (px). Let go again soon and in the same place, it was a slow click after all. */
 const HOLD = { after: 170, slip: 7, slow: 600 };
@@ -110,11 +105,10 @@ export class KitchenApp {
   private lastFrame = 0;
   private running = false;
   private dead = false;
-  private quality = 0;
-  private slow = 0;
-  /** for how many seconds on end it has been far too slow */
-  private crawling = 0;
-  private frames = 0;
+  private governor!: Governor;
+  /** how long the last frame kept the processor busy, in seconds */
+  private work = 0;
+  private drawn = 0;
   // the hand
   private pointer: { x: number; y: number } | null = null;
   private hand: { x: number; y: number; vx: number; vy: number } = { x: 0, y: 0, vx: 0, vy: 0 };
@@ -157,7 +151,15 @@ export class KitchenApp {
       r.shadowMap.type = THREE.PCFShadowMap;
       r.toneMapping = THREE.NoToneMapping;
       r.setClearColor('#2c8e82');
-      if (matchMedia('(pointer: coarse)').matches) this.quality = 1;
+      r.shadowMap.autoUpdate = false; // `draw` says when
+      this.governor = new Governor(
+        levelFor({
+          touch: matchMedia('(pointer: coarse)').matches,
+          memory: (navigator as { deviceMemory?: number }).deviceMemory,
+          cores: navigator.hardwareConcurrency,
+          widest: r.capabilities.maxTextureSize,
+        }),
+      );
       const base = `${this.options.base}kitchen/`;
       this.measure();
       this.layout = this.wantedLayout();
@@ -305,7 +307,7 @@ export class KitchenApp {
     this.plates.clear();
     this.layout = l;
     const [w, h] = l === 'desktop' ? [17.5, 11] : [9.8, 18.4];
-    this.sun = makeSun(QUALITY[this.quality]!.shadow, w, h);
+    this.sun = makeSun(this.sharp.shadow, w, h);
     this.stage = new Stage(this.renderer, l, sun, shade);
     this.food = new FoodView(this.sim, this.materials);
     this.labels = new Labels(l, { radio: this.audio.muted ? 'Sound off' : 'Sound on', bowl: 'Start fresh' });
@@ -388,9 +390,8 @@ export class KitchenApp {
     this.labels.spread(this.apart);
     this.tally.spread(this.apart);
     this.sim.moveProps(this.apart);
-    this.renderer.setPixelRatio(
-      Math.min(this.quality ? devicePixelRatio : devicePixelRatio * 1.5, QUALITY[this.quality]!.pixels),
-    );
+    const { pixels, finer } = this.sharp;
+    this.renderer.setPixelRatio(Math.min(finer ? devicePixelRatio * 1.5 : devicePixelRatio, pixels));
     this.renderer.setSize(w, h, false);
     if (!this.running) this.draw(0);
   }
@@ -669,41 +670,41 @@ export class KitchenApp {
     const since = (now - this.lastFrame) / 1000,
       dt = clamp(since, 0, 0.1);
     /* the first frame can be stamped earlier than the start: time must never run backward */ this.lastFrame = now;
-    this.pace(dt);
-    if (this.crawls(since)) return;
+    const listening = this.governor.curious && this.calm;
+    if (!this.keepUp(since)) return;
+    const from = performance.now();
     this.advance(dt);
-    this.draw(dt);
+    if (!listening) this.draw(dt, false);
+    this.silent = listening;
+    this.work = (performance.now() - from) / 1000;
   };
-  /** Lowers picture quality, never physics or input, when a device cannot keep up. */
-  private pace(dt: number): void {
-    this.frames++;
-    if (this.frames < 40 || dt > 0.09) return;
-    this.slow = this.slow * 0.96 + dt * 0.04;
-    if (this.slow > 0.0235 && this.quality < QUALITY.length - 1 && this.frames > 130) {
-      this.lower(this.quality + 1);
-    }
+  /** nothing was drawn in the last frame, to hear how often the screen refreshes by itself */
+  private silent = false;
+  private get sharp(): (typeof SHARP)[number] {
+    return SHARP[this.governor.sharp]!;
   }
-  private lower(to: number): void {
-    this.quality = to;
-    this.frames = 0;
-    this.slow = 0;
-    const s = this.sun!.shadow;
-    s.mapSize.set(QUALITY[to]!.shadow, QUALITY[to]!.shadow);
-    s.map?.dispose();
-    s.map = null;
-    this.resize();
-  }
-  /** Under 11 frames a second for two seconds on end is no hitch. The lowest quality gets one chance; then the plain menu is the better site. */
-  private crawls(since: number): boolean {
-    this.crawling = since > 0.09 ? this.crawling + Math.min(since, 0.5) : 0;
-    if (this.crawling < 2 || this.options.patient) return false;
-    this.crawling = 0;
-    if (this.quality < QUALITY.length - 1) {
-      this.lower(QUALITY.length - 1);
-      return false;
+  /** Lets the governor look at the last frame and does what it says. Returns false when the kitchen has given up. */
+  private keepUp(since: number): boolean {
+    const g = this.governor,
+      was = this.sharp;
+    if (this.options.patient && since > 0.09) return true;
+    switch (this.silent ? g.hear(since) : g.judge(since, this.work, 1 / 60, !this.calm)) {
+      case 'changed': {
+        if (this.sharp === was) break;
+        const s = this.sun!.shadow;
+        s.mapSize.set(this.sharp.shadow, this.sharp.shadow);
+        s.map?.dispose();
+        s.map = null;
+        this.resize();
+        break;
+      }
+      case 'tidy':
+        // everything else was tried: fewer crumbs are better than no kitchen, and the plain menu is better than one that stands still
+        if (this.sim.tidy()) break;
+        this.events.failed('this device is too slow for it');
+        this.destroy();
+        return false;
     }
-    this.events.failed('this device is too slow for it');
-    this.destroy();
     return true;
   }
   private advance(dt: number): void {
@@ -1028,9 +1029,11 @@ export class KitchenApp {
     return b < 1 ? 0.16 * 4 * b * (1 - b) : 0;
   };
 
-  private draw(dt: number): void {
+  /** `whole` draws every pass. Otherwise the level decides how often shadows are drawn again. */
+  private draw(dt: number, whole = true): void {
     if (!this.ready || this.dead) return;
     this.renderer.info.reset();
+    this.drawn++;
     const t = this.clock.time,
       calm = this.options.reducedMotion;
     this.food.sync(this.clock.alpha, this.arriving ? this.dropIn : () => 0);
@@ -1042,8 +1045,10 @@ export class KitchenApp {
     this.tally.update(dt, calm);
     this.drops.update(this.clock.frozen ? 0 : dt);
     this.camera.position.set(0, 0, CAMERA_Z + (calm ? 0 : viewDrop(this.sim.waves, this.sim.time)));
-    this.stage.ripple(this.sim.waves, this.sim.time, !calm && this.quality < 3);
-    this.stage.updateContact(this.scene);
+    this.stage.ripple(this.sim.waves, this.sim.time, !calm && this.sharp.ripple);
+    const { sun, contact } = EFFORT[this.governor.effort]!;
+    if (whole || this.drawn % contact === 0) this.stage.updateContact(this.scene);
+    if (whole || this.drawn % sun === 0) this.renderer.shadowMap.needsUpdate = true;
     this.renderer.render(this.scene, this.camera);
   }
   private dentAmount = 0;
@@ -1066,7 +1071,11 @@ export class KitchenApp {
     voices: number;
     sounds: number;
     quality: number;
-    frameMs: number;
+    effort: number;
+    /** drawings since the start */ drawn: number;
+    /** milliseconds of the processor's time in the last frame */ work: number;
+    /** milliseconds between two refreshes of the screen */ beat: number;
+    buffer: string;
     layout: LayoutId;
     calls: number;
     triangles: number;
@@ -1081,8 +1090,12 @@ export class KitchenApp {
       awake: this.sim.awake,
       voices: this.audio.voiceCount,
       sounds: this.audio.played,
-      quality: this.quality,
-      frameMs: this.slow * 1000,
+      quality: this.governor.sharp,
+      effort: this.governor.effort,
+      drawn: this.drawn,
+      work: this.work * 1000,
+      beat: this.governor.beat * 1000,
+      buffer: `${this.canvas.width} x ${this.canvas.height}`,
       layout: this.layout,
       calls: i.calls,
       triangles: i.triangles,

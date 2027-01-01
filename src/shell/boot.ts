@@ -138,6 +138,10 @@ async function start(): Promise<void> {
           settings.visit();
           if (windows.current) app.pause();
           if (inspect) (window as unknown as { kitchen: KitchenApp }).kitchen = app;
+          if (query.has('perf'))
+            void import('./readout').then((r) => {
+              r.showReadout(app);
+            });
         },
         open: (section, food) => {
           const x = app.simulation.middleOf(food)?.[0] ?? 0;

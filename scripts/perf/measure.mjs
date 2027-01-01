@@ -123,7 +123,7 @@ const read = (page, ms = 3000) =>
         : {}),
       pieces: k.sim.pieces.size,
       awake: k.sim.awake,
-      quality: k.report().quality,
+      level: `${k.report().quality}/${k.report().effort ?? '-'}`,
     };
   }, ms);
 
@@ -316,6 +316,24 @@ const scenarios = {
         },
       },
     );
+  },
+  /** Far too slow with far too many pieces, and allowed to give up. The kitchen should still be there at the end. */
+  async endure() {
+    await visit(PHONE, async ({ page, slow }) => {
+      await page.evaluate(cutMuch, 125);
+      await page.evaluate(() => (window.kitchen.options.patient = false));
+      await slow(10);
+      for (const s of [0, 6, 6, 8]) {
+        await page.waitForTimeout(s * 1000);
+        say(
+          'phone, much cut, 10x slower, may give up',
+          await page.evaluate(() => {
+            const r = window.kitchen.report();
+            return { state: document.body.dataset.kitchen, pieces: r.pieces, quality: r.quality, effort: r.effort };
+          }),
+        );
+      }
+    });
   },
   async taps() {
     await visit(
