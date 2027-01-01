@@ -116,6 +116,13 @@ describe('keeping up', () => {
     play(g, { cpu: () => 0.3 }, 1.2);
     expect(play(g, {}, 20).levels).toEqual(['1/0']);
   });
+  it('is not impressed by one hitch after another while the screen is quick in between', () => {
+    const g = new Governor(phone);
+    for (let i = 0; i < 60; i++) {
+      expect(g.judge(0.15, 0.004, 1 / 30, false)).toBe('fine');
+      g.prompt();
+    }
+  });
   it('tries a better picture again after a long smooth spell, but only once', () => {
     const g = new Governor(phone);
     play(g, { gpu: () => 0.03 }, 5);

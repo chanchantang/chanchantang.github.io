@@ -727,7 +727,10 @@ export class KitchenApp {
     this.frame = requestAnimationFrame(this.tick);
     const { calm } = this,
       listening = calm && this.governor.curious;
-    if (calm && !listening && now - this.lastFrame < 1000 / REST - 5) return;
+    if (calm && !listening && now - this.lastFrame < 1000 / REST - 5) {
+      this.governor.prompt();
+      return;
+    }
     const since = (now - this.lastFrame) / 1000,
       dt = clamp(since, 0, 0.1);
     /* the first frame can be stamped earlier than the start: time must never run backward */ this.lastFrame = now;

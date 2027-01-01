@@ -126,6 +126,10 @@ export class Governor {
     this.climbed ||= v === 'changed';
     return v;
   }
+  /** The screen refreshed soon after the last drawing, so whatever made that one late is not for lasting. */
+  prompt(): void {
+    this.crawling = this.toiling = 0;
+  }
   /** There is new food on the board. What the many pieces had cost is over, but the graphics card is the same as before. */
   fresh(): Verdict {
     this.smooth = this.crawling = this.toiling = 0;
