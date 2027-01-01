@@ -352,6 +352,31 @@ test('a kitchen that crawls sheds crumbs before it gives up, and only then shows
   expect(await page.evaluate(() => document.body.dataset.tidied)).toBe('ready');
   await expect(page.locator('.menu').getByRole('link', { name: 'About me' })).toBeVisible();
 });
+test('no drawing goes without shadows when the sharpness changes, however seldom they are drawn', async ({ page }) => {
+  await enter(page);
+  const there = await page.evaluate(() => {
+    const k = window.kitchen as unknown as {
+      pause: () => void;
+      draw: (dt: number, whole?: boolean) => void;
+      refocus: () => void;
+      governor: { effort: number };
+      running: boolean;
+      drawn: number;
+      sun: { shadow: { map: unknown } };
+    };
+    k.pause();
+    k.governor.effort = 2;
+    return [10, 11].map((drawn) => {
+      k.running = true; // as in play, where the next frame does the drawing
+      k.refocus();
+      k.running = false;
+      k.drawn = drawn;
+      k.draw(0, false);
+      return !!k.sun.shadow.map;
+    });
+  });
+  expect(there).toEqual([true, true]);
+});
 test('rests while nothing moves, wakes at once for the mouse, and stands still for those who want no motion', async ({
   page,
 }) => {

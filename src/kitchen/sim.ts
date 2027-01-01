@@ -239,6 +239,7 @@ export class Kitchen {
     this.swept.clear();
     this.pins.clear();
     this.wear = new Wearing(this.layout);
+    this.room = 1;
     if (this.broken) {
       this.broken = null;
       this.physics.mend();
@@ -1044,15 +1045,16 @@ export class Kitchen {
   }
   /** the share of the usual number of pieces that this device can bear */
   private room = 1;
-  /** For a device that cannot keep up: brushes away the smallest crumbs and allows fewer from now on. Returns false when there is nothing left to brush away. */
+  /** For a device that cannot keep up: brushes away the smallest crumbs and allows fewer until there is fresh food. Returns false when there is nothing left to brush away. */
   tidy(): boolean {
-    let gone = false;
-    while (!gone && this.room > 1 / 8) {
-      this.room /= 2;
+    let gone = false,
+      share = this.room;
+    while (!gone && share > 1 / 8) {
+      share /= 2;
       for (const f of INGREDIENTS)
         for (const p of this.piecesOf(f.id)
           .sort((a, b) => b.radius - a.radius)
-          .slice(Math.ceil(f.cut.maxPieces * this.room))) {
+          .slice(Math.ceil(f.cut.maxPieces * share))) {
           const inUse =
             this.pins.has(p.id) ||
             this.carried?.list.some((c) => c.piece === p) ||
@@ -1062,6 +1064,7 @@ export class Kitchen {
           gone = true;
         }
     }
+    if (gone) this.room = share; // otherwise it was not the pieces that made it slow
     return gone;
   }
   /** After the last stroke the hand lets go, and what it held settles back a little. */

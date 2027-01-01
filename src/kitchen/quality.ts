@@ -20,6 +20,11 @@ export const EFFORT = [
   { sun: 2, contact: 3 },
 ] as const;
 
+/** Drawings a second while nothing moves but the breathing fish. That is smooth enough for a breath of two seconds, and saves a phone's battery. */
+const REST = 30,
+  /** the shortest wait between two of them, in seconds: a little less, because no screen keeps time exactly */
+  SOON = 1 / REST - 0.005;
+
 /** What the browser tells about a device. Not every browser tells everything. */
 export interface Device {
   /** the main pointer is a finger */ touch: boolean;
@@ -52,7 +57,9 @@ const CRAWL = 0.09,
   /** frames after a change or at the start that are not counted: they carry the cost of the change */
   GRACE = 40,
   /** so many smooth spells of play, and one step down is taken back */
-  CALMER = 5;
+  CALMER = 5,
+  /** so many refreshes that came quicker than the screen was heard to refresh, and it is worth listening again */
+  QUICKER = 10;
 
 /** Watches how long frames take and sets the level. It knows nothing of screens or graphics, so the tests can play any device to it. */
 export class Governor {
@@ -69,6 +76,7 @@ export class Governor {
   private climbed = false;
   private settled = false;
   private heard: number[] | null = [];
+  private quicker = 0;
   constructor(private start: Level) {
     this.sharp = start.sharp;
     this.effort = start.effort;
@@ -79,6 +87,7 @@ export class Governor {
    * `wanted` is the gap that was asked for: longer while nothing but the fish moves.
    */
   judge(gap: number, work: number, wanted: number, active: boolean): Verdict {
+    this.time(gap);
     const slow = gap > CRAWL;
     this.crawling = slow ? this.crawling + Math.min(gap, 0.5) : 0;
     this.toiling = slow ? this.toiling + Math.min(work, 0.5) : 0;
@@ -126,9 +135,21 @@ export class Governor {
     this.climbed ||= v === 'changed';
     return v;
   }
-  /** The screen refreshed soon after the last drawing, so whatever made that one late is not for lasting. */
-  prompt(): void {
-    this.crawling = this.toiling = 0;
+  /** The gap to expect between two drawings at rest. A drawing has to wait for the screen, so it is a whole number of refreshes. */
+  get rest(): number {
+    return this.beat ? Math.ceil(SOON / this.beat + 0.05) * this.beat : 1 / REST;
+  }
+  /** At rest: whether the screen refreshed too soon after the last drawing for another one. */
+  tooSoon(gap: number): boolean {
+    if (gap >= SOON) return false;
+    this.crawling = this.toiling = 0; // whatever made the last drawing late is not for lasting
+    this.time(gap);
+    return true;
+  }
+  /** A phone stops saving its battery, or the window moves to another screen. Left alone, real slowness would pass for that of the old screen. */
+  private time(gap: number): void {
+    if (this.heard || this.beat < 0.02 || gap > this.beat * 0.75) return;
+    if (++this.quicker >= QUICKER) this.heard = [];
   }
   /** There is new food on the board. What the many pieces had cost is over, but the graphics card is the same as before. */
   fresh(): Verdict {
@@ -161,6 +182,7 @@ export class Governor {
     list.push(work < gap * 0.4 ? gap : 0); // otherwise the kitchen itself may be what the screen waited for
     if (list.length < 9) return 'fine';
     this.heard = null;
+    this.quicker = 0;
     // the first ones may still wait for the last drawing
     const was = this.beat,
       beat = list.slice(2).sort((a, b) => a - b)[3]!;

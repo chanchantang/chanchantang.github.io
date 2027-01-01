@@ -39,6 +39,24 @@ function play(
   }
   return { said, levels, away };
 }
+/** Nobody touches anything for a while, on a device with next to nothing to do. Returns every level there was. */
+function idle(g: Governor, hz: number, seconds: number): string[] {
+  const levels = [`${g.sharp}/${g.effort}`];
+  let last = 0,
+    silent = false;
+  for (let i = 1; i < seconds * hz; i++) {
+    const gap = i / hz - last,
+      listening = g.curious;
+    if (!listening && g.tooSoon(gap)) continue;
+    last = i / hz;
+    if (silent) g.hear(gap, 0.003);
+    else g.judge(gap, 0.003, g.rest, false);
+    silent = listening;
+    const now = `${g.sharp}/${g.effort}`;
+    if (now !== levels.at(-1)) levels.push(now);
+  }
+  return levels;
+}
 const phone: Level = { sharp: 1, effort: 0 };
 
 describe('the first guess for a device', () => {
@@ -120,8 +138,32 @@ describe('keeping up', () => {
     const g = new Governor(phone);
     for (let i = 0; i < 60; i++) {
       expect(g.judge(0.15, 0.004, 1 / 30, false)).toBe('fine');
-      g.prompt();
+      expect(g.tooSoon(HZ60)).toBe(true);
     }
+  });
+  it.each([30, 36, 40, 42, 48, 50, 60, 71, 75, 90, 120, 144])(
+    'does not take its own rest for slowness on a screen that refreshes %i times a second',
+    (hz) => {
+      const g = new Governor({ sharp: 0, effort: 0 });
+      expect(idle(g, hz, 60)).toEqual(['0/0']);
+    },
+  );
+  it('helps a phone that stopped saving its battery and then has too much to do', () => {
+    const g = new Governor(phone);
+    idle(g, 30, 5);
+    expect(g.beat).toBeCloseTo(1 / 30);
+    idle(g, 60, 5);
+    expect(g.beat).toBeCloseTo(HZ60);
+    play(g, { gpu: () => 0.04 }, 20);
+    expect(g.sharp).toBe(3);
+  });
+  it('notices a quicker screen during play too, and listens at the next quiet moment', () => {
+    const g = new Governor(phone);
+    idle(g, 30, 5);
+    for (let i = 0; i < 30; i++) g.judge(HZ60, 0.004, HZ60, true);
+    expect(g.curious).toBe(true);
+    idle(g, 60, 1);
+    expect(g.beat).toBeCloseTo(HZ60);
   });
   it('tries a better picture again after a long smooth spell, but only once', () => {
     const g = new Governor(phone);
@@ -179,5 +221,29 @@ describe('making room', () => {
     });
     run(k, 1); // and the rest goes on as if nothing happened
     expect(k.rescues).toBe(0);
+  });
+  /** How many pieces of tomato there are after cutting it again and again. */
+  const slices = (k: ReturnType<typeof make>): number => {
+    k.forceCatch = false;
+    for (let i = 0; i < 40; i++) {
+      const list = k.piecesOf('tomato').sort((a, b) => b.radius - a.radius),
+        piece = list[i % Math.min(5, list.length)]!;
+      k.press({ on: 'food', piece, at: piece.p });
+      run(k, 0.4);
+    }
+    return k.piecesOf('tomato').length;
+  };
+  it('allows no fewer pieces from then on if there was nothing to brush away', () => {
+    const k = make(3);
+    expect(k.tidy()).toBe(false);
+    expect(slices(k)).toBeGreaterThan(30);
+  });
+  it('allows as many pieces as at first again once there is fresh food', () => {
+    const k = make(3);
+    slices(k);
+    while (k.tidy());
+    expect(k.piecesOf('tomato').length).toBeLessThan(10);
+    k.reset();
+    expect(slices(k)).toBeGreaterThan(30);
   });
 });

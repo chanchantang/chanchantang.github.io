@@ -80,8 +80,6 @@ function putDownAt(l: LayoutId, yaw: number): [number, number] {
 /** A press on food becomes a cut if it is short, and picks the food up if the button stays down this long (ms) or the mouse moves this far (px). Let go again soon and in the same place, it was a slow click after all. */
 const HOLD = { after: 170, slip: 7, slow: 600 };
 
-/** Drawings a second while nothing moves but the breathing fish. That is smooth enough for a breath of two seconds, and saves a phone's battery. */
-const REST = 30;
 /** The share of the loading that is over once every file is there. */
 const DOWNLOADED = 0.78;
 
@@ -744,10 +742,7 @@ export class KitchenApp {
     this.frame = requestAnimationFrame(this.tick);
     const { calm } = this,
       listening = calm && this.governor.curious;
-    if (calm && !listening && now - this.lastFrame < 1000 / REST - 5) {
-      this.governor.prompt();
-      return;
-    }
+    if (calm && !listening && this.governor.tooSoon((now - this.lastFrame) / 1000)) return;
     const since = (now - this.lastFrame) / 1000,
       dt = clamp(since, 0, 0.1);
     /* the first frame can be stamped earlier than the start: time must never run backward */ this.lastFrame = now;
@@ -768,7 +763,7 @@ export class KitchenApp {
     const g = this.governor,
       was = this.sharp;
     if (this.options.patient && since > 0.09) return true;
-    switch (this.silent ? g.hear(since, this.work) : g.judge(since, this.work, 1 / (calm ? REST : 60), !calm)) {
+    switch (this.silent ? g.hear(since, this.work) : g.judge(since, this.work, calm ? g.rest : 1 / 60, !calm)) {
       case 'changed':
         if (this.sharp !== was) this.refocus();
         break;
@@ -1116,7 +1111,7 @@ export class KitchenApp {
     return b < 1 ? 0.16 * 4 * b * (1 - b) : 0;
   };
 
-  /** Shadows are only drawn again when something that casts one has moved. `whole` does so at once; otherwise the level may put it off for a frame or two. While all is `calm`, a picture that would be the same as the last one is not drawn. */
+  /** Shadows are only drawn again when something that casts one has moved. `whole` does so at once; otherwise the level may put it off for a frame or two, unless there are none to go on with. While all is `calm`, a picture that would be the same as the last one is not drawn. */
   private draw(dt: number, whole = true, calm = false): void {
     if (!this.ready || this.dead) return;
     const t = this.clock.time,
@@ -1145,7 +1140,7 @@ export class KitchenApp {
       this.stage.updateContact(this.scene);
       changes.contact = false;
     }
-    if (changes.sun && (whole || this.drawn % sun === 0)) {
+    if (changes.sun && (whole || !this.sun!.shadow.map || this.drawn % sun === 0)) {
       this.renderer.shadowMap.needsUpdate = true;
       changes.sun = false;
     }
