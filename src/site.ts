@@ -8,6 +8,6 @@ export const SITE = {
   description:
     'Chanson Tang is a full stack developer in Richmond, BC. Cut an ingredient to open a section of this portfolio.',
   /** The final address, such as https://yourname.com. Shared links need it to show their picture. */
-  address: 'https://chanchantang.github.io',
+  address: 'https://chansontang.github.io',
   language: 'en',
 };

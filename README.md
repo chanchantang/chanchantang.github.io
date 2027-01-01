@@ -4,7 +4,7 @@ A portfolio that is a kitchen counter. Your cursor is a knife. Cut an ingredient
 
 ![A kitchen counter seen from above, with vegetables, cheese and a fish on a cutting board](public/kitchen/preview.jpg)
 
-**[See it live](https://chanchantang.github.io)**
+**[See it live](https://chansontang.github.io)**
 
 ## Run it
 
@@ -37,6 +37,6 @@ Astro, TypeScript, three.js and the Rapier physics engine. No interface framewor
 
 ## Who made it
 
-Designed and directed by [Chanson Tang](https://github.com/chanchantang), and built with the help of AI tools.
+Designed and directed by [Chanson Tang](https://github.com/chansontang), and built with the help of AI tools.
 
 There is no licence, so please ask before reusing the code, text, résumé or pictures.

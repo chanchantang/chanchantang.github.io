@@ -5,7 +5,7 @@ photo: { src: ./me.jpg, alt: "Chanson by the sea at sunset" }
 links:
   - { label: chansonltang@hotmail.com, href: "mailto:chansonltang@hotmail.com" }
   - { label: LinkedIn, href: "https://www.linkedin.com/in/chansontang" }
-  - { label: GitHub, href: "https://github.com/chanchantang" }
+  - { label: GitHub, href: "https://github.com/chansontang" }
 facts:
   - { name: Looking for, value: "Full-time full stack or backend roles" }
   - { name: Can start, value: "January 2027" }

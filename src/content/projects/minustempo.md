@@ -17,7 +17,7 @@ flow:
   - { name: Workers, items: ["ffmpeg for video", "Vision models for players and ball"] }
   - { name: Storage, items: [PostgreSQL, Video files] }
 # The repository is private, so there is no link to the code. Once it is public, add:
-# code: https://github.com/chanchantang/minustempo
+# code: https://github.com/chansontang/minustempo
 # The real app, filled with made-up teams and matches
 image: { src: ./minustempo.png, alt: "A match report: the score of each set point by point, and how the points were won" }
 details:

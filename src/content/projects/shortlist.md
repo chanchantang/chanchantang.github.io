@@ -17,7 +17,7 @@ flow:
   - { name: Backend, items: [FastAPI, PostgreSQL] }
   - { name: What you use, items: [React web app, Firefox extension] }
 # The repository is private, so there is no link to the code. Once it is public, add:
-# code: https://github.com/chanchantang/Shortlist
+# code: https://github.com/chansontang/Shortlist
 # The real app, filled with a made-up person, companies and jobs
 image: { src: ./shortlist.png, alt: "Applications on a board with five columns: saved, applied, interview, offer and closed" }
 details:
