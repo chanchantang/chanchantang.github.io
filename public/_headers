@@ -1,0 +1,13 @@
+# Rules for the host, in the form Cloudflare Pages and Netlify read. Other hosts need the same rules in their own form.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+
+# names here change with their contents, so they never need checking again
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# names here stay the same, so a browser asks every time whether they changed
+/kitchen/*
+  Cache-Control: public, max-age=0, must-revalidate

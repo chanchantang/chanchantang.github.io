@@ -1,0 +1,8 @@
+---
+import { sections } from '../sections';
+
+/** The menu at the top of every page. On the home page boot.ts opens the windows; elsewhere these are ordinary links to them. */
+interface Props { home?: boolean }
+const from = Astro.props.home ? '' : '/';
+---
+<nav class="bar" aria-label="Sections"><ul>{(await sections()).map((s) => <li><a href={`${from}#${s.id}`} data-section={s.id}>{s.title}</a></li>)}</ul></nav>

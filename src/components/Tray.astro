@@ -1,0 +1,13 @@
+---
+/** One enamel tray: a reusable window. What it holds and which food decorates it are passed in. */
+interface Props { id: string; title: string; garnish?: string; }
+const { id, title, garnish } = Astro.props;
+---
+<dialog class="tray" id={`window-${id}`} data-window={id} aria-labelledby={`title-${id}`}>
+  {garnish && <img class="garnish" src={`/kitchen/garnish-${garnish}.webp`} alt="" fetchpriority="low" />}
+  <div class="tray-inside">
+    <noscript><span id={id}></span></noscript>
+    <header><h2 id={`title-${id}`} tabindex="-1">{title}</h2><button type="button" class="button close" data-close aria-label="Back to the board"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19" /></svg></button></header>
+    <div class="tray-content" role="region" aria-labelledby={`title-${id}`}><slot /></div>
+  </div>
+</dialog>

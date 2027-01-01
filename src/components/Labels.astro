@@ -1,0 +1,6 @@
+---
+/** Names on torn paper labels, like the ones beside the food. Each can say where it was used, for the buttons in the skills window. */
+interface Props { items: (string | { name: string; at: string[] })[]; title?: string }
+const items = Astro.props.items.map((i) => (typeof i === 'string' ? { name: i, at: [] } : i));
+---
+<ul class="labels" aria-label={Astro.props.title}>{items.map((i) => <li data-at={i.at.length > 0 ? i.at.join('|') : undefined}><span>{i.name}</span></li>)}</ul>

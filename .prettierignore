@@ -1,0 +1,12 @@
+# only code is formatted. Spacing in .astro files can change the page
+*.astro
+*.md
+*.json
+*.yml
+dist
+.astro
+.cache
+art
+public
+test-results
+playwright-report

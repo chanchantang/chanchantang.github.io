@@ -1,0 +1,42 @@
+---
+import { getImage } from 'astro:assets';
+import { getCollection, render, type CollectionEntry } from 'astro:content';
+import Page from '../../components/Page.astro';
+import Slot from '../../components/Slot.astro';
+import Contact from '../../components/Contact.astro';
+import Flow from '../../components/Flow.astro';
+import Labels from '../../components/Labels.astro';
+import Numbers from '../../components/Numbers.astro';
+import Strip from '../../components/Strip.astro';
+
+export async function getStaticPaths() {
+  const all = (await getCollection('projects')).sort((a, b) => a.data.order - b.data.order);
+  return all.map((project, i) => ({ params: { slug: project.id }, props: { project, next: all[(i + 1) % all.length]! } }));
+}
+interface Props { project: CollectionEntry<'projects'>; next: CollectionEntry<'projects'> }
+const { project, next } = Astro.props, { data } = project, { Content } = await render(project);
+const share = data.image && { src: (await getImage({ src: data.image.src, width: 1200, height: 630, fit: 'cover', format: 'jpg' })).src, alt: data.image.alt };
+const facts = [['Role', data.role], ['When', data.year]];
+---
+<Page title={data.title} description={data.summary} picture={share} type="article" class="paper">
+  <Strip />
+  <main class="case">
+    <a class="back" href={`/#projects/${project.id}`}>Back to all projects</a>
+    <div class="case-title"><img src="/kitchen/coin.webp" alt="" width="118" height="118" /><h1>{data.title}</h1></div>
+    <p class="intro">{data.intro}</p>
+    <Slot picture={data.image} label="Main project image" class="hero" eager />
+    <Numbers items={data.numbers} />
+    <Flow steps={data.flow} />
+    <div class="case-body">
+      <div class="prose"><Content /></div>
+      <aside>
+        <dl>{facts.map(([name, value]) => <><dt>{name}</dt><dd>{value}</dd></>)}<dt>Made with</dt><dd><Labels items={data.tools} /></dd></dl>
+        {data.live && <a href={data.live}>See it live</a>}
+        {data.code && <a href={data.code}>Read the code</a>}
+      </aside>
+    </div>
+    {data.details.length > 0 && <div class="details">{data.details.map((d) => <Slot picture={d} label="Detail image" sizes="(max-width: 720px) 100vw, 600px" />)}</div>}
+    <Contact class="contact-end" />
+    <footer>{next.id !== project.id && <a class="next" href={`/projects/${next.id}/`}><img src="/kitchen/coin.webp" alt="" width="72" height="72" />Next: {next.data.title}</a>}<a class="button" href="/">Back to the board</a></footer>
+  </main>
+</Page>

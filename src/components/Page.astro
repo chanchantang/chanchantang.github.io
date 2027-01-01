@@ -1,0 +1,33 @@
+---
+import '@fontsource/zen-maru-gothic/latin-500.css';
+import '@fontsource/zen-maru-gothic/latin-700.css';
+import '@fontsource/zen-maru-gothic/latin-900.css';
+import '../styles/global.css';
+import { SITE } from '../site';
+
+/** `picture` is the address of a 1200 x 630 picture for shared links. */
+interface Props { title?: string; description?: string; class?: string; picture?: { src: string; alt: string }; type?: 'website' | 'article' }
+const PREVIEW = { src: '/kitchen/preview.jpg', alt: 'A kitchen counter with vegetables, cheese and a fish on a cutting board' };
+const { title, description = SITE.description, class: name, picture = PREVIEW, type = 'website' } = Astro.props, full = title ? `${title} | ${SITE.name}` : SITE.role ? `${SITE.name} | ${SITE.role}` : SITE.name;
+// without the final address these would point nowhere, so they are left out
+const here = Astro.site && Astro.url.pathname !== '/404/' && Astro.url.pathname !== '/404' ? new URL(Astro.url.pathname, Astro.site).href : undefined;
+---
+<!doctype html>
+<html lang={SITE.language}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{full}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={full} /><meta property="og:description" content={description} /><meta property="og:type" content={type} /><meta property="og:site_name" content={SITE.name} />
+    {here && <><link rel="canonical" href={here} /><meta property="og:url" content={here} /></>}
+    {Astro.site && <><meta property="og:image" content={new URL(picture.src, Astro.site).href} /><meta property="og:image:width" content="1200" /><meta property="og:image:height" content="630" /><meta property="og:image:alt" content={picture.alt} /></>}
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#2c8e82" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <slot name="head" />
+  </head>
+  <body class={name}><slot /></body>
+</html>

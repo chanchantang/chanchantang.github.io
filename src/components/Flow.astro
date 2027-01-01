@@ -1,0 +1,6 @@
+---
+/** How the parts of a project connect, in order. Side by side where there is room, otherwise one under the other. */
+interface Props { steps: { name: string; items: string[] }[] }
+const { steps } = Astro.props;
+---
+{steps.length > 0 && <ol class="flow" aria-label="How the parts connect">{steps.map((s) => <li><h3>{s.name}</h3>{s.items.map((i) => <p>{i}</p>)}</li>)}</ol>}

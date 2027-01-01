@@ -1,0 +1,9 @@
+---
+import { SITE } from '../site';
+import Bar from './Bar.astro';
+---
+<header class="strip">
+  {/* the name is stitched into the towel in the picture; this lies over it */}
+  <a class="towel" href="/"><span class="for-screen-readers">{SITE.name}</span></a>
+  <Bar />
+</header>

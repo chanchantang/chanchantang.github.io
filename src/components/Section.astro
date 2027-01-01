@@ -1,0 +1,74 @@
+---
+import { getCollection, getEntry, render } from 'astro:content';
+import Contact from './Contact.astro';
+import Labels from './Labels.astro';
+import Numbers from './Numbers.astro';
+import Slot from './Slot.astro';
+import type { Section } from '../sections';
+
+/** The words of one section. Shown inside its window. */
+interface Props { id: Section }
+const { id } = Astro.props;
+const entry = id === 'projects' ? undefined : await getEntry('sections', id);
+const d = entry?.data, Body = entry && entry.body?.trim() ? (await render(entry)).Content : null;
+const projects = id === 'projects' || id === 'skills' ? (await getCollection('projects')).sort((a, b) => a.data.order - b.data.order) : [];
+// where a skill was used follows from the tools of the jobs and projects, so it is never written twice
+const jobs = id === 'skills' ? ((await getEntry('sections', 'experience'))?.data.jobs ?? []) : [];
+const used = [...jobs.map((j) => ({ name: j.short ?? j.company, tools: j.tools })), ...projects.map((p) => ({ name: p.data.title, tools: p.data.tools }))].filter((u) => d?.groups.some((g) => g.items.some((s) => u.tools.includes(s))));
+---
+{id === 'about' && d && (
+  <div class="about">
+    <div class="prose"><p class="lead">{d.lead}</p><Contact />{Body && <Body />}{d.facts.length > 0 && <dl class="glance">{d.facts.map((f) => <div><dt>{f.name}</dt><dd>{f.value}</dd></div>)}</dl>}</div>
+    <Slot picture={d.photo} label="Photo of you" class="portrait" sizes="260px" />
+  </div>
+)}
+{id === 'experience' && d && (
+  <div class="prose"><p class="lead">{d.lead}</p>{Body && <Body />}</div>
+  <ol class="jobs">{d.jobs.map((j) => (
+    <li>
+      <div class="where"><p class="company">{j.company}</p><p>{j.place}</p><p>{j.when.replace(/ (?=\d)/g, '\u00a0')}</p></div>
+      <div class="job">
+        <h3>{j.role}</h3><p>{j.did}</p>
+        <Numbers items={j.numbers} />
+        {j.results.length > 0 && <ul class="results">{j.results.map((r) => <li><strong>{r.name}.</strong> {r.text}</li>)}</ul>}
+        {j.tools.length > 0 && <Labels items={j.tools} title="Tools" />}
+      </div>
+    </li>
+  ))}</ol>
+)}
+{id === 'skills' && d && (
+  <div data-skills>
+    <p class="for-screen-readers" role="status"></p>
+    <div class="prose"><p class="lead">{d.lead}</p>{Body && <Body />}</div>
+    <div class="skills">
+      {used.length > 0 && <div class="used-in" role="group" aria-labelledby="used-in"><h3 id="used-in">Show what I used at</h3>{used.map((u) => <button type="button" data-used={u.name} aria-pressed="false">{u.name}</button>)}</div>}
+      <div class="groups">{d.groups.map((g) => <section><h3>{g.name}</h3><Labels items={g.items.map((s) => ({ name: s, at: used.filter((u) => u.tools.includes(s)).map((u) => u.name) }))} /></section>)}</div>
+    </div>
+  </div>
+)}
+{id === 'resume' && d && (
+  <div class="about">
+    <div class="prose resume"><p class="lead">{d.lead}</p>{Body && <Body />}
+      {d.facts.length > 0 && <dl class="glance">{d.facts.map((f) => <div><dt>{f.name}</dt><dd>{f.value}</dd></div>)}</dl>}
+      {d.file && <p><a class="button" href={d.file} download>Download the PDF</a></p>}
+      {!d.file && import.meta.env.DEV && <p class="file-empty">Your résumé PDF goes here.</p>}
+      <Contact />
+    </div>
+    <Slot picture={d.photo} label="First page of the PDF" class="portrait sheet" sizes="260px" />
+  </div>
+)}
+{id === 'projects' && (
+  <div class="projects" data-projects>
+    <div class="coins" role="tablist" aria-label="Projects" aria-orientation="vertical">
+      {projects.map((p, i) => <button type="button" role="tab" id={`tab-${p.id}`} data-project={p.id} aria-controls={`panel-${p.id}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}><img src="/kitchen/coin.webp" alt="" width="64" height="64" /><span>{p.data.title}</span></button>)}
+    </div>
+    {projects.map((p, i) => (
+      <div class="project" role="tabpanel" id={`panel-${p.id}`} aria-labelledby={`tab-${p.id}`} hidden={i !== 0}>
+        <Slot picture={p.data.image} label="Project image" class="shot" sizes="(max-width: 720px) 90vw, 760px" />
+        <div class="heading"><h3>{p.data.title} <small>{p.data.year}</small></h3><a class="button" href={`/projects/${p.id}/`}>Read the full story</a></div><p>{p.data.summary}</p>
+        <Numbers items={p.data.numbers} />
+        <Labels items={p.data.tools} title="Made with" />
+      </div>
+    ))}
+  </div>
+)}

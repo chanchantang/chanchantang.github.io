@@ -1,0 +1,6 @@
+---
+/** A few results that can be read at a glance: the number first, then what it means. */
+interface Props { items: { value: string; what: string }[] }
+const { items } = Astro.props;
+---
+{items.length > 0 && <dl class="numbers">{items.map((n) => <div><dt>{n.what}</dt><dd>{n.value}</dd></div>)}</dl>}

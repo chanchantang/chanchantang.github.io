@@ -1,0 +1,28 @@
+name: Publish
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+# a newer version waits for the one being published
+concurrency: { group: pages, cancel-in-progress: false }
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read, pages: write, id-token: write }
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      # an unfinished or oversized site is not published
+      - run: node scripts/check-size.mjs
+      - run: node scripts/check-content.mjs
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: dist }
+      - uses: actions/deploy-pages@v4
+        id: pages
