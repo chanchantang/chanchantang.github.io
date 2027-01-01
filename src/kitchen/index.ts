@@ -152,6 +152,7 @@ export class KitchenApp {
         powerPreference: 'high-performance',
       });
       const r = this.renderer;
+      r.info.autoReset = false; // `draw` does it, so that the numbers cover every pass of a frame
       r.shadowMap.enabled = true;
       r.shadowMap.type = THREE.PCFShadowMap;
       r.toneMapping = THREE.NoToneMapping;
@@ -1029,6 +1030,7 @@ export class KitchenApp {
 
   private draw(dt: number): void {
     if (!this.ready || this.dead) return;
+    this.renderer.info.reset();
     const t = this.clock.time,
       calm = this.options.reducedMotion;
     this.food.sync(this.clock.alpha, this.arriving ? this.dropIn : () => 0);
@@ -1105,6 +1107,7 @@ export class KitchenApp {
     if (this.renderer) {
       this.stage?.dispose();
       this.renderer.dispose();
+      this.renderer.forceContextLoss(); // otherwise the graphics memory stays taken until the page is left
     }
   }
 }

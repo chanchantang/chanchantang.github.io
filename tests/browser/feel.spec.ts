@@ -293,6 +293,40 @@ test('the plate behind a window is there before the first window opens', async (
   await expect(tray(page, 'projects')).toBeVisible();
   expect(got.slice(before).filter((u) => u.startsWith('/kitchen/'))).toEqual([]); // nothing is still on its way when it opens
 });
+test('the pictures on the trays load after the kitchen, and with the plain menu too', async ({ page }) => {
+  const loaded = (): Promise<boolean> =>
+    page.locator('.tray .garnish').evaluateAll((all) => all.every((i) => (i as HTMLImageElement).naturalWidth > 0));
+  await enter(page);
+  await expect.poll(loaded).toBe(true);
+  const [kitchen, trays] = await page.evaluate(() => {
+    const all = performance.getEntriesByType('resource') as PerformanceResourceTiming[],
+      of = (what: RegExp): PerformanceResourceTiming[] => all.filter((r) => what.test(r.name));
+    return [
+      Math.max(...of(/\.pack$/).map((r) => r.responseEnd)),
+      Math.min(...of(/garnish/).map((r) => r.startTime)),
+    ] as const;
+  });
+  expect(trays).toBeGreaterThan(kitchen);
+  await page.goto('/?no-kitchen');
+  await expect.poll(loaded).toBe(true);
+});
+test('a kitchen that gives up hands its graphics memory back', async ({ page }) => {
+  await enter(page);
+  const said: string[] = [];
+  page.on('pageerror', (e) => said.push(e.message));
+  await page.evaluate(() => {
+    window.kitchen.destroy();
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        document.querySelector<HTMLCanvasElement>('.kitchen canvas')!.getContext('webgl2')!.isContextLost(),
+      ),
+    )
+    .toBe(true);
+  await page.waitForTimeout(300);
+  expect(said).toEqual([]);
+});
 test('striking one spot again and again breaks the board, and starting fresh brings a new one', async ({ page }) => {
   await enter(page);
   await page.evaluate(() => {

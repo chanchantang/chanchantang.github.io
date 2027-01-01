@@ -95,10 +95,22 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------------------------------------------------------------- the kitchen itself
+/** Loads the pictures on the closed trays. Called once the kitchen no longer needs the connection, so that no tray opens half empty. */
+function decorate(): void {
+  for (const i of document.querySelectorAll<HTMLImageElement>('.tray .garnish')) i.loading = 'eager';
+}
+/** Asks for graphics once and hands them straight back: a phone has little room for a second set. */
+function hasGraphics(): boolean {
+  // without a graphics card the processor would have to draw, and the whole page would crawl
+  const gl = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: !inspect });
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  return !!gl;
+}
 function failed(reason: string): void {
   console.warn(`Kitchen unavailable: ${reason}`);
   kitchen = null;
   document.body.dataset.kitchen = 'failed';
+  decorate();
   hands.hidden = true;
   $<HTMLElement>('.menu-note').hidden = false;
   for (const a of document.querySelectorAll<HTMLAnchorElement>('.menu [data-section]'))
@@ -109,12 +121,7 @@ async function start(): Promise<void> {
   if (started) return;
   started = true;
   delete document.body.dataset.kitchen;
-  if (
-    query.has('no-kitchen') ||
-    typeof WebAssembly === 'undefined' ||
-    // without a graphics card the processor would have to draw, and the whole page would crawl
-    !document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: !inspect })
-  ) {
+  if (query.has('no-kitchen') || typeof WebAssembly === 'undefined' || !hasGraphics()) {
     failed('WebGL 2, a graphics card or WebAssembly is missing');
     return;
   }
@@ -127,6 +134,7 @@ async function start(): Promise<void> {
         ready: () => {
           kitchen = app;
           document.body.dataset.kitchen = 'ready';
+          decorate();
           settings.visit();
           if (windows.current) app.pause();
           if (inspect) (window as unknown as { kitchen: KitchenApp }).kitchen = app;

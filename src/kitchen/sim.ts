@@ -16,7 +16,7 @@ import {
 } from './cut/pieces';
 import { girthOf } from './cut/face';
 import { outline } from './cut/slice';
-import { massOf, rayHit, spanOf, translate, type Solid } from './cut/solid';
+import { massOf, mayHit, rayHit, spanOf, translate, type Solid } from './cut/solid';
 import type { SimEvent } from './events';
 import { Fish } from './fish/fish';
 import { INGREDIENTS } from './ingredients/registry';
@@ -307,6 +307,7 @@ export class Kitchen {
         lo = rotate(inv, sub(o, p.p)),
         ld = rotate(inv, d);
       for (const s of p.solids) {
+        if (!mayHit(s, lo, ld)) continue;
         const t = rayHit(s, lo, ld);
         if (t < best) {
           best = t;
@@ -319,13 +320,14 @@ export class Kitchen {
         inv = conj(f.q),
         lo = rotate(inv, sub(o, f.p)),
         ld = rotate(inv, d);
-      f.skin.update(f.pose);
-      for (const s of f.skin.solids) {
-        const t = rayHit(s, lo, ld);
-        if (t < best) {
-          best = t;
-          const at = add(o, mul(d, t));
-          hit = { on: 'fish', at };
+      if (f.skin.near(f.pose, lo, ld)) {
+        f.skin.update(f.pose);
+        for (const s of f.skin.solids) {
+          const t = rayHit(s, lo, ld);
+          if (t < best) {
+            best = t;
+            hit = { on: 'fish', at: add(o, mul(d, t)) };
+          }
         }
       }
     }

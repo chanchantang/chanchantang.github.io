@@ -106,6 +106,31 @@ export function translate(s: Solid, by: Vec3): Solid {
   return { ...s, pos };
 }
 
+const boxes = new WeakMap<Solid, Float64Array>();
+/** Whether a ray goes through the box around a solid: a quick no before every triangle is tried. Only for solids that keep their shape. */
+export function mayHit(s: Solid, o: Vec3, d: Vec3): boolean {
+  let b = boxes.get(s);
+  if (!b) {
+    b = new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+    for (let i = 0; i < s.pos.length; i++) {
+      const v = s.pos[i]!,
+        e = i % 3;
+      if (v < b[e]!) b[e] = v;
+      if (v > b[e + 3]!) b[e + 3] = v;
+    }
+    boxes.set(s, b);
+  }
+  let from = 0,
+    to = Infinity;
+  for (let e = 0; e < 3; e++) {
+    const k = 1 / (d[e]! || 1e-12),
+      x = (b[e]! - 1e-3 - o[e]!) * k,
+      y = (b[e + 3]! + 1e-3 - o[e]!) * k;
+    from = Math.max(from, Math.min(x, y));
+    to = Math.min(to, Math.max(x, y));
+  }
+  return from <= to;
+}
 /** First hit of a ray on a solid, front faces only. Returns distance or Infinity. */
 export function rayHit(s: Solid, o: Vec3, d: Vec3): number {
   let best = Infinity;

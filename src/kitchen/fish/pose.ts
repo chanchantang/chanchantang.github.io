@@ -86,8 +86,11 @@ export class Pose {
   }
   /** nothing is bending: the shape is the same as a moment ago */
   settled = false;
+  /** goes up by one whenever the shape changes, breathing aside */
+  turns = 0;
 
   private frame(): void {
+    this.turns++;
     const { bend: m, c, t, b, u } = this;
     let x = 0,
       y = 0,
@@ -185,11 +188,25 @@ export function basis(x: Vec3, y: Vec3, z: Vec3): Quat {
   return [q[0] / l, q[1] / l, q[2] / l, q[3] / l];
 }
 
+/** So many places along the body share one ball when a ray is tested against the fish roughly. */
+const BALL = 4;
+/** Breathing that moves a corner by less than this share of a full breath is too little to see. */
+const FAINT = 1e-3;
+
 /** Bends the fish's shapes to follow the pose. */
 export class Skin {
   readonly solids: Solid[];
+  /** goes up by one whenever every corner has moved */
+  bent = 0;
+  /** goes up by one whenever only the chest has moved, by breathing */
+  breathed = 0;
   private at: { i: Uint16Array; f: Float32Array }[];
   private cor: Uint16Array[];
+  /** the corners that breathing moves, and how much of the breath reaches each corner */
+  private chest: { list: Uint16Array; puff: Float32Array }[];
+  /** how far the fish reaches from its middle line, for each ball */
+  private wide = new Float32Array(Math.ceil(N / BALL));
+  private shown: { pose: Pose; turns: number; breath: number } | null = null;
   constructor(
     private rest: Solid[],
     private mid: number,
@@ -216,33 +233,38 @@ export class Skin {
       }
       return o;
     });
+    this.chest = rest.map((s) => {
+      const puff = new Float32Array(s.pos.length / 3).map((_, v) => Math.exp(-(((s.pos[v * 3]! + 0.95) / 0.62) ** 2)));
+      return { puff, list: Uint16Array.from([...puff.keys()].filter((v) => puff[v]! > FAINT)) };
+    });
+    rest.forEach((s, w) => {
+      this.at[w]!.i.forEach((i, v) => {
+        const ball = Math.floor(i / BALL),
+          out = Math.hypot(s.pos[v * 3 + 1]! * 1.012, (s.pos[v * 3 + 2]! - mid) * 1.07);
+        this.wide[ball] = Math.max(this.wide[ball]!, out);
+      });
+    });
   }
-  update({ c, t, b, u, breath }: Pose): void {
-    const k = this.scale,
-      zc = this.mid;
+  /** Follows the pose, and does no more than that takes: nothing if it is the same as last time, and only the chest if the fish just breathes. */
+  update(pose: Pose): void {
+    const { shown } = this,
+      same = shown?.pose === pose && shown.turns === pose.turns;
+    if (same && shown.breath === pose.breath) return;
+    this.shown = { pose, turns: pose.turns, breath: pose.breath };
     this.rest.forEach((s, w) => {
-      const out = this.solids[w]!,
-        { i, f } = this.at[w]!,
-        P = s.pos,
-        O = out.pos;
-      for (let v = 0; v < i.length; v++) {
-        const a = i[v]! * 3,
-          g = f[v]!,
-          h = 1 - g,
-          e0 = (P[v * 3]! + 0.95) / 0.62,
-          puff = breath ? breath * Math.exp(-e0 * e0) : 0,
-          y = P[v * 3 + 1]! * (1 + 0.012 * puff),
-          z = (P[v * 3 + 2]! - zc) * (1 + 0.07 * puff);
-        for (let e = 0; e < 3; e++)
-          O[v * 3 + e] =
-            k *
-            (c[a + e]! * h +
-              c[a + 3 + e]! * g +
-              (b[a + e]! * h + b[a + 3 + e]! * g) * y +
-              (u[a + e]! * h + u[a + 3 + e]! * g) * z);
-      }
+      const { list } = this.chest[w]!;
+      if (same) for (const v of list) this.corner(w, v, pose);
+      else for (let v = 0; v < s.pos.length / 3; v++) this.corner(w, v, pose);
+    });
+    if (same) {
+      this.breathed++;
+      return;
+    }
+    this.bent++;
+    const { t, b, u } = pose;
+    this.rest.forEach((s, w) => {
       const R = s.nor,
-        M = out.nor,
+        M = this.solids[w]!.nor,
         q = this.cor[w]!;
       for (let v = 0; v < q.length; v++) {
         const a = q[v]! * 3,
@@ -252,5 +274,39 @@ export class Skin {
         for (let e = 0; e < 3; e++) M[v * 3 + e] = t[a + e]! * x + b[a + e]! * y + u[a + e]! * z;
       }
     });
+  }
+  /** Places one corner. */
+  private corner(w: number, v: number, { c, b, u, breath }: Pose): void {
+    const P = this.rest[w]!.pos,
+      O = this.solids[w]!.pos,
+      { i, f } = this.at[w]!,
+      a = i[v]! * 3,
+      g = f[v]!,
+      h = 1 - g,
+      puff = breath * this.chest[w]!.puff[v]!,
+      y = P[v * 3 + 1]! * (1 + 0.012 * puff),
+      z = (P[v * 3 + 2]! - this.mid) * (1 + 0.07 * puff);
+    for (let e = 0; e < 3; e++)
+      O[v * 3 + e] =
+        this.scale *
+        (c[a + e]! * h +
+          c[a + 3 + e]! * g +
+          (b[a + e]! * h + b[a + 3 + e]! * g) * y +
+          (u[a + e]! * h + u[a + 3 + e]! * g) * z);
+  }
+  /** Whether a ray comes near enough to be worth testing against every triangle. Never says no to a ray that hits. */
+  near({ c }: Pose, o: Vec3, d: Vec3): boolean {
+    const k = this.scale,
+      dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    for (let j = 0; j < this.wide.length; j++) {
+      const a = Math.min(N - 1, j * BALL + BALL / 2) * 3,
+        x = c[a]! * k - o[0],
+        y = c[a + 1]! * k - o[1],
+        z = c[a + 2]! * k - o[2],
+        along = x * d[0] + y * d[1] + z * d[2],
+        r = (this.wide[j]! + (BALL / 2) * DX) * k + 0.01;
+      if (x * x + y * y + z * z - (along * along) / dd < r * r) return true;
+    }
+    return false;
   }
 }
