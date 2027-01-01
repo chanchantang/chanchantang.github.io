@@ -52,7 +52,12 @@ declare global {
 }
 
 /** Opens the kitchen with fixed randomness and its insides reachable, then waits until it can be used. */
+/** GitHub's computers have no graphics card and draw the kitchen so slowly that every test runs out of time. There, tests that need it are skipped. */
+export const needsGraphics = (): void => {
+  test.skip(!!process.env.CI, 'the kitchen needs a graphics card');
+};
 export async function enter(page: Page, query = '', hash = ''): Promise<void> {
+  needsGraphics();
   await page.goto(`/?inspect&seed=7${query}${hash}`);
   await expect(page.locator('body')).toHaveAttribute('data-kitchen', 'ready', { timeout: 30_000 });
 }

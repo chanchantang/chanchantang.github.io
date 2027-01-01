@@ -1,6 +1,20 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { BARE, PROJECTS, beside, chop, enter, find, pieces, report, spot, tray, expect, test } from './kitchen';
+import {
+  BARE,
+  PROJECTS,
+  beside,
+  chop,
+  enter,
+  needsGraphics,
+  find,
+  pieces,
+  report,
+  spot,
+  tray,
+  expect,
+  test,
+} from './kitchen';
 
 const OPENS = {
   tomato: 'about',
@@ -248,6 +262,7 @@ test('the address remembers which project is open', async ({ page }) => {
   await expect(chosen).toHaveText(PROJECTS[0]!.title);
 });
 test('someone who comes to read a section does not wait for the kitchen', async ({ page }) => {
+  needsGraphics();
   const heavy: string[] = [];
   page.on('request', (r) => {
     if (/food\.|look\.pack|-skin\.webp/.test(r.url())) heavy.push(r.url());

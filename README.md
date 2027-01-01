@@ -20,7 +20,7 @@ npm run dev
 | `npm run build`, then `npm run preview` | Builds the site and shows the result |
 | `npm run check` | Types, lint and formatting |
 | `npm test` | Unit tests, on the real simulation |
-| `npm run test:browser` | Tests in Edge, Firefox and Safari's engine. Run `npx playwright install webkit` once first |
+| `npm run test:browser` | Tests in Edge, Firefox and Safari's engine. Run `npx playwright install webkit` once first. Run it before you push: GitHub has no graphics card, so it skips the tests that open the kitchen |
 | `npm run release` | Everything a public build needs. It refuses placeholders and broken links |
 
 ## How it is made

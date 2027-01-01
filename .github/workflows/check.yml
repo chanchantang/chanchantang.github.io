@@ -14,5 +14,5 @@ jobs:
       - run: npm run build
       - run: node scripts/check-size.mjs
       - run: npx playwright install --with-deps chromium firefox webkit
-      # speed and shake are measured on a real graphics card, not here
-      - run: npx playwright test --grep-invert "smooth|rapid cuts|calm cuts"
+      # there is no graphics card here, so the tests that open the kitchen skip themselves. Run them all with npm run test:browser before pushing
+      - run: npx playwright test

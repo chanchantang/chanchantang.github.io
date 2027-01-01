@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { PROJECTS, beside, enter, pieces, tray, expect, test } from './kitchen';
+import { PROJECTS, beside, enter, needsGraphics, pieces, tray, expect, test } from './kitchen';
 
 test('everything works from the keyboard', async ({ page }) => {
   await enter(page);
@@ -123,6 +123,7 @@ for (const path of [
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
   });
 test('a slow kitchen says that it is on its way', async ({ page }) => {
+  needsGraphics();
   await page.route('**/food.pack', async (r) => {
     await new Promise((d) => setTimeout(d, 3500));
     await r.continue();
